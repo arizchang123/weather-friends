@@ -6,9 +6,9 @@ A minimalistic, mobile-first social weather PWA for close friend groups — desi
 
 - **Minimalistic mobile PWA:** Installable to iOS & Android Home Screens (`standalone` display, safe-area insets, custom app icons, offline app-shell service worker, automatic dark/light theme).
 - **Weather-reactive cards:** Each friend's card adapts its sky gradient and glyph to their live weather condition and local day/night, showing current temp, today's high/low, local clock, and relative update time (`2h ago`). Tap any card to expand feels-like temp, sunrise/sunset, and coarse grid coordinates.
-- **Privacy-first city-level sync:** Zero background GPS tracking. Foreground geolocation rounds coordinates to **1 decimal place (~11 km)** on-device *before* reverse geocoding or saving, plus a one-tap **manual city search / travel check-in**.
+- **Privacy-first city-level sync:** Zero background GPS tracking. Foreground geolocation auto-syncs on app open and rounds coordinates to **1 decimal place (~11 km)** on-device *before* reverse geocoding or saving, plus a one-tap **manual city search / travel check-in**.
 - **Single invite code friend groups:** Create a private group or join via a 6-character invite code or `?join=CODE` share link.
-- **Smart API efficiency:** Friends in the same rounded ~11 km cell are deduplicated before querying **Open-Meteo** in a single batched request, cached client-side in memory + `localStorage` for 20 minutes.
+- **Smart API efficiency:** Friends in the same rounded ~11 km cell are deduplicated before querying **Open-Meteo** in a single batched request, with instant local-cache hydration on open and automatic refresh on app open / foreground resume.
 - **Instant `°F` / `°C` toggle** (defaults to `°F`) and quick sorting (`Warmest`, `Coldest`, `Local time`, `Updated`).
 
 ## Local Development

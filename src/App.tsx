@@ -11,7 +11,12 @@ import type {
   WeatherSnapshot,
 } from './types';
 import { auth, isFirebaseConfigured, signInWithGoogle, signOutUser } from './lib/firebase';
-import { cellKeyFor, requestForegroundCity } from './lib/geo';
+import {
+  cellKeyFor,
+  GeolocationLookupError,
+  getGeolocationPermissionState,
+  requestForegroundCity,
+} from './lib/geo';
 import {
   createFriendGroup,
   ensureUserProfile,
@@ -28,7 +33,11 @@ import {
 } from './lib/groupStore';
 import { createDemoMembers, DEMO_GROUP, DEMO_SELF_UID } from './lib/demoData';
 import { getLocalMinutesOfDay } from './lib/time';
-import { fetchBatchedWeather } from './lib/weather';
+import {
+  fetchBatchedWeather,
+  getAllCachedWeatherSnapshots,
+  WEATHER_CACHE_TTL_MS,
+} from './lib/weather';
 import { FriendCard } from './components/FriendCard';
 import { LocationSheet } from './components/LocationSheet';
 import { GroupSheet } from './components/GroupSheet';
@@ -40,6 +49,8 @@ const SORT_STORAGE_KEY = 'weather_friends_sort_v1';
 const DEMO_SELF_STORAGE_KEY = 'weather_friends_demo_self_v1';
 const SYNC_DISMISSED_KEY = 'weather_friends_sync_dismissed_v1';
 const GROUP_SYNC_RETRY_DELAYS_MS = [400, 1200] as const;
+const RESUME_SYNC_COOLDOWN_MS = 60 * 1000;
+const SAME_CITY_TOUCH_MS = 10 * 60 * 1000;
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -165,13 +176,26 @@ export function App() {
   const [previewOverride, setPreviewOverride] = useState(false);
   const [demoMembers, setDemoMembers] = useState<FriendMember[]>(loadInitialDemoMembers);
 
-  // Weather snapshots keyed by rounded coordinate cell ("37.8,-122.4")
-  const [weatherByCell, setWeatherByCell] = useState<Record<string, WeatherSnapshot>>({});
-  const [weatherLoading, setWeatherLoading] = useState(false);
+  // Weather snapshots keyed by rounded coordinate cell ("37.8,-122.4"), hydrated immediately from cache
+  const [weatherByCell, setWeatherByCell] = useState<Record<string, WeatherSnapshot>>(
+    getAllCachedWeatherSnapshots,
+  );
+  const [completedWeatherRequestKey, setCompletedWeatherRequestKey] = useState('');
   const [weatherStats, setWeatherStats] = useState<{
     uniqueCells: number;
     usedStaleFallback: boolean;
   } | null>(null);
+
+  // Automatic app-open & foreground-resume sync state
+  const [openSyncEpoch, setOpenSyncEpoch] = useState(1);
+  const lastOpenTriggerAtRef = useRef<number>(0);
+  const completedWeatherEpochRef = useRef<number>(0);
+  const lastWeatherFreshAtRef = useRef<number>(0);
+  const attemptedLocationKeyRef = useRef<string>('');
+  const hasGroupSyncErrorRef = useRef<boolean>(false);
+  const [settledLocationKey, setSettledLocationKey] = useState('');
+  const [geoPermissionDenied, setGeoPermissionDenied] = useState(false);
+  const [geoAutoFailedKey, setGeoAutoFailedKey] = useState('');
 
   // Sheets, prompts, and subtle feedback
   const [pendingJoinCode, setPendingJoinCode] = useState<string>(readInviteCodeFromUrl);
@@ -224,6 +248,24 @@ export function App() {
     activeGroupUnsubRef.current = null;
   }, []);
 
+  const triggerOpenSync = useCallback((options?: { bypassCooldown?: boolean }) => {
+    const nowMs = Date.now();
+    setNow(new Date(nowMs));
+    if (
+      !options?.bypassCooldown &&
+      lastOpenTriggerAtRef.current > 0 &&
+      nowMs - lastOpenTriggerAtRef.current < RESUME_SYNC_COOLDOWN_MS
+    ) {
+      return;
+    }
+    lastOpenTriggerAtRef.current = nowMs;
+    setOpenSyncEpoch((prev) => prev + 1);
+    if (hasGroupSyncErrorRef.current) {
+      setLiveGroupState({ groupId: '', group: null, error: null });
+      setGroupSyncAttempt((n) => n + 1);
+    }
+  }, []);
+
   // Capture Android/Desktop install prompt
   useEffect(() => {
     const handler = (event: Event) => {
@@ -234,11 +276,52 @@ export function App() {
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
-  // Keep local clocks and relative timestamps fresh every 30s without network calls
+  // Automatically re-sync when the app/PWA returns to foreground, restores from bfcache, or reconnects
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    lastOpenTriggerAtRef.current = Date.now();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerOpenSync();
+      }
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        triggerOpenSync();
+      }
+    };
+    const handleOnline = () => {
+      triggerOpenSync({ bypassCooldown: true });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [triggerOpenSync]);
+
+  // Keep local clocks fresh every 30s and auto-refresh weather if left open past cache TTL
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const nowDate = new Date();
+      const nowMs = nowDate.getTime();
+      setNow(nowDate);
+      if (
+        document.visibilityState === 'visible' &&
+        navigator.onLine !== false &&
+        lastWeatherFreshAtRef.current > 0 &&
+        nowMs - lastWeatherFreshAtRef.current >= WEATHER_CACHE_TTL_MS &&
+        nowMs - lastOpenTriggerAtRef.current >= WEATHER_CACHE_TTL_MS
+      ) {
+        triggerOpenSync({ bypassCooldown: true });
+      }
+    }, 30_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [triggerOpenSync]);
 
   // Auth listener (only when Firebase Spark config is present)
   useEffect(() => {
@@ -261,6 +344,10 @@ export function App() {
         setPreviewOverride(false);
         setLiveGroupState({ groupId: '', group: null, error: null });
         setLiveMembersState({ groupId: '', members: [] });
+        attemptedLocationKeyRef.current = '';
+        setSettledLocationKey('');
+        setGeoPermissionDenied(false);
+        setGeoAutoFailedKey('');
         setAuthReady(true);
         return;
       }
@@ -465,6 +552,28 @@ export function App() {
     () => displayedMembers.find((m) => m.uid === selfUid) ?? null,
     [displayedMembers, selfUid],
   );
+  const showGroupErrorCard = Boolean(
+    !isSessionLoading && isLiveSignedIn && !activeGroup && groupSyncError,
+  );
+  const showJoinPromptCard = Boolean(
+    !isSessionLoading && isLiveSignedIn && !activeGroup && !groupSyncError,
+  );
+  const showBoard =
+    !isSessionLoading && !showSignInGate && !showJoinPromptCard && !showGroupErrorCard;
+
+  const selfMemberRef = useRef<FriendMember | null>(selfMember);
+  const selfUidRef = useRef(selfUid);
+  const activeGroupIdRef = useRef(activeGroupId);
+  useEffect(() => {
+    selfMemberRef.current = selfMember;
+    selfUidRef.current = selfUid;
+    activeGroupIdRef.current = activeGroupId;
+    hasGroupSyncErrorRef.current = Boolean(groupSyncError);
+  }, [selfMember, selfUid, activeGroupId, groupSyncError]);
+
+  const selfLocationSource = selfMember?.locationSource ?? null;
+  const locationSyncKey =
+    showBoard && selfMember ? `${openSyncEpoch}:${selfUid}:${activeGroupId || 'preview'}` : '';
 
   // Deduplicated coordinate key signature for fetching Open-Meteo
   const cellSignature = useMemo(() => {
@@ -477,14 +586,23 @@ export function App() {
     return Array.from(keys).sort().join('|');
   }, [displayedMembers]);
 
-  // Automatic batched weather sync whenever the set of unique rounded coordinate cells changes
+  const weatherRequestKey = cellSignature ? `${openSyncEpoch}:${cellSignature}` : '';
+  const weatherLoading = Boolean(
+    weatherRequestKey && completedWeatherRequestKey !== weatherRequestKey,
+  );
+
+  // Automatic batched weather sync on app open, foreground resume, and when friend cells change
   useEffect(() => {
-    if (!cellSignature) return;
+    if (!cellSignature || !weatherRequestKey) return;
     const controller = new AbortController();
     const coords = parseCoordsFromSignature(cellSignature);
+    const shouldForceRefresh = completedWeatherEpochRef.current < openSyncEpoch;
 
     let active = true;
-    void fetchBatchedWeather(coords, { forceRefresh: false, signal: controller.signal })
+    void fetchBatchedWeather(coords, {
+      forceRefresh: shouldForceRefresh,
+      signal: controller.signal,
+    })
       .then((result) => {
         if (!active) return;
         setWeatherByCell((prev) => ({ ...prev, ...result.snapshots }));
@@ -492,40 +610,171 @@ export function App() {
           uniqueCells: result.uniqueCells,
           usedStaleFallback: result.usedStaleFallback,
         });
+        if (!result.hadFetchError) {
+          completedWeatherEpochRef.current = openSyncEpoch;
+          lastWeatherFreshAtRef.current = Date.now();
+        }
       })
       .catch((err) => {
         if (!active || (err instanceof DOMException && err.name === 'AbortError')) return;
-        notify('Could not refresh weather right now');
+        notify('Could not update weather right now');
+      })
+      .finally(() => {
+        if (active) {
+          setCompletedWeatherRequestKey(weatherRequestKey);
+        }
       });
 
     return () => {
       active = false;
       controller.abort();
     };
-  }, [cellSignature, notify]);
+  }, [cellSignature, openSyncEpoch, weatherRequestKey, notify]);
 
-  const handleManualRefresh = async () => {
-    if (!cellSignature) return;
-    const coords = parseCoordsFromSignature(cellSignature);
-    setWeatherLoading(true);
-    try {
-      const result = await fetchBatchedWeather(coords, { forceRefresh: true });
-      setWeatherByCell((prev) => ({ ...prev, ...result.snapshots }));
-      setWeatherStats({
-        uniqueCells: result.uniqueCells,
-        usedStaleFallback: result.usedStaleFallback,
-      });
-      notify(
-        result.usedStaleFallback
-          ? 'Offline — showing last cached weather'
-          : `Updated ${result.uniqueCells} ${result.uniqueCells === 1 ? 'city' : 'cities'}`,
-      );
-    } catch {
-      notify('Weather refresh failed');
-    } finally {
-      setWeatherLoading(false);
-    }
-  };
+  const applySelfLocation = useCallback(
+    async (
+      location: CoarseLocation,
+      source: 'gps' | 'manual',
+      options?: { silent?: boolean; toastLabel?: string },
+    ) => {
+      if (isPreviewMode) {
+        const updatedAtMs = Date.now();
+        setDemoMembers((prev) =>
+          prev.map((member) => {
+            if (member.uid !== DEMO_SELF_UID) return member;
+            const next = {
+              ...member,
+              city: location.city,
+              country: location.country,
+              lat: location.lat,
+              lon: location.lon,
+              locationSource: source,
+              updatedAtMs,
+            };
+            try {
+              window.localStorage.setItem(DEMO_SELF_STORAGE_KEY, JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return next;
+          }),
+        );
+        setSyncPromptDismissed(true);
+        try {
+          window.sessionStorage.setItem(SYNC_DISMISSED_KEY, '1');
+        } catch {
+          // ignore
+        }
+        if (!options?.silent) {
+          notify(options?.toastLabel ?? `Checked in to ${location.city}`);
+        }
+        return;
+      }
+
+      if (!user || !activeGroupId) {
+        if (!options?.silent) {
+          setGroupSheetOpen(true);
+          notify('Join or create a group first');
+        }
+        return;
+      }
+
+      await updateMemberLocation(activeGroupId, user.uid, location, source);
+      setSyncPromptDismissed(true);
+      if (!options?.silent) {
+        notify(options?.toastLabel ?? `Checked in to ${location.city}`);
+      }
+    },
+    [isPreviewMode, notify, activeGroupId, user],
+  );
+
+  const shouldAutoSyncLocation = Boolean(
+    showBoard &&
+      locationSyncKey &&
+      selfLocationSource &&
+      selfLocationSource !== 'manual' &&
+      !(selfLocationSource === 'unset' && isPreviewMode) &&
+      !geoPermissionDenied &&
+      geoAutoFailedKey !== locationSyncKey,
+  );
+  const autoLocationSyncing = Boolean(
+    shouldAutoSyncLocation && settledLocationKey !== locationSyncKey,
+  );
+
+  // Automatically sync coarse foreground city on app open and resume (respecting manual check-ins)
+  useEffect(() => {
+    if (!shouldAutoSyncLocation || !locationSyncKey || !selfLocationSource) return;
+    if (attemptedLocationKeyRef.current === locationSyncKey) return;
+
+    attemptedLocationKeyRef.current = locationSyncKey;
+    const startedUid = selfUid;
+    const startedGroupId = activeGroupId;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const permState = await getGeolocationPermissionState();
+        if (cancelled) return;
+        if (permState === 'denied') {
+          setGeoPermissionDenied(true);
+          if (selfLocationSource === 'unset') {
+            setGeoAutoFailedKey(locationSyncKey);
+          }
+          return;
+        }
+
+        const coarse = await requestForegroundCity();
+        if (cancelled) return;
+
+        // Guard against sign-out, group switch, or manual check-in while locating
+        if (selfUidRef.current !== startedUid || activeGroupIdRef.current !== startedGroupId) {
+          return;
+        }
+        const latestSelf = selfMemberRef.current;
+        if (!latestSelf || latestSelf.locationSource === 'manual') {
+          return;
+        }
+
+        const prevCell = latestSelf.city ? cellKeyFor(latestSelf.lat, latestSelf.lon) : '';
+        const nextCell = cellKeyFor(coarse.lat, coarse.lon);
+        const locationChanged =
+          latestSelf.locationSource !== 'gps' ||
+          prevCell !== nextCell ||
+          latestSelf.city !== coarse.city;
+        const timestampStale = Date.now() - latestSelf.updatedAtMs >= SAME_CITY_TOUCH_MS;
+
+        if (locationChanged || timestampStale) {
+          await applySelfLocation(coarse, 'gps', {
+            silent: !locationChanged,
+            toastLabel: `Synced to ${coarse.city}`,
+          });
+        }
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof GeolocationLookupError && err.reason === 'denied') {
+          setGeoPermissionDenied(true);
+        }
+        if (selfLocationSource === 'unset') {
+          setGeoAutoFailedKey(locationSyncKey);
+        }
+      } finally {
+        if (attemptedLocationKeyRef.current === locationSyncKey) {
+          setSettledLocationKey(locationSyncKey);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    shouldAutoSyncLocation,
+    locationSyncKey,
+    selfLocationSource,
+    selfUid,
+    activeGroupId,
+    applySelfLocation,
+  ]);
 
   // Sorted cards
   const sortedMembers = useMemo(() => {
@@ -587,47 +836,15 @@ export function App() {
   };
 
   const handleSelectLocation = async (location: CoarseLocation, source: 'gps' | 'manual') => {
-    if (isPreviewMode) {
-      const updatedAtMs = Date.now();
-      setDemoMembers((prev) =>
-        prev.map((member) => {
-          if (member.uid !== DEMO_SELF_UID) return member;
-          const next = {
-            ...member,
-            city: location.city,
-            country: location.country,
-            lat: location.lat,
-            lon: location.lon,
-            locationSource: source,
-            updatedAtMs,
-          };
-          try {
-            window.localStorage.setItem(DEMO_SELF_STORAGE_KEY, JSON.stringify(next));
-          } catch {
-            // ignore
-          }
-          return next;
-        }),
-      );
-      setSyncPromptDismissed(true);
-      try {
-        window.sessionStorage.setItem(SYNC_DISMISSED_KEY, '1');
-      } catch {
-        // ignore
-      }
-      notify(`Checked in to ${location.city}`);
-      return;
+    if (source === 'gps') {
+      setGeoPermissionDenied(false);
     }
-
-    if (!user || !activeGroupId) {
-      setGroupSheetOpen(true);
-      notify('Join or create a group first');
-      return;
+    if (locationSyncKey) {
+      attemptedLocationKeyRef.current = locationSyncKey;
+      setSettledLocationKey(locationSyncKey);
     }
-
-    await updateMemberLocation(activeGroupId, user.uid, location, source);
-    setSyncPromptDismissed(true);
-    notify(`Checked in to ${location.city}`);
+    setGeoAutoFailedKey('');
+    await applySelfLocation(location, source);
   };
 
   const handleQuickGpsSync = async () => {
@@ -791,18 +1008,17 @@ export function App() {
     setInstallPrompt(null);
   };
 
-  const showGroupErrorCard = Boolean(
-    !isSessionLoading && isLiveSignedIn && !activeGroup && groupSyncError,
+  const liveGeoFallbackPrompt = Boolean(
+    isLiveSignedIn &&
+      Boolean(activeGroup) &&
+      selfLocationSource === 'unset' &&
+      (geoPermissionDenied || geoAutoFailedKey === locationSyncKey),
   );
-  const showJoinPromptCard = Boolean(
-    !isSessionLoading && isLiveSignedIn && !activeGroup && !groupSyncError,
-  );
-  const showBoard = !isSessionLoading && !showSignInGate && !showJoinPromptCard && !showGroupErrorCard;
   const needsCityPrompt =
     showBoard &&
     !syncPromptDismissed &&
-    ((isLiveSignedIn && Boolean(activeGroup) && selfMember?.locationSource === 'unset') ||
-      (isPreviewMode && selfMember?.locationSource !== 'gps'));
+    !autoLocationSyncing &&
+    (liveGeoFallbackPrompt || (isPreviewMode && selfMember?.locationSource !== 'gps'));
 
   const anyMissingWeather = displayedMembers.some(
     (m) =>
@@ -906,20 +1122,34 @@ export function App() {
         {needsCityPrompt && (
           <section className="sync-banner" aria-label="Sync your city">
             <div className="sync-banner-copy">
-              <span className="sync-banner-title">Share your current city?</span>
+              <span className="sync-banner-title">
+                {liveGeoFallbackPrompt ? 'Set your city' : 'Share your current city?'}
+              </span>
               <span className="sync-banner-sub">Rounded to ~11 km · never tracks in background</span>
             </div>
             <div className="sync-banner-actions">
-              <button
-                type="button"
-                id="btn-banner-sync"
-                className="pill-btn primary"
-                onClick={handleQuickGpsSync}
-                disabled={quickLocating}
-              >
-                <Navigation size={13} />
-                <span>{quickLocating ? 'Locating…' : 'Sync'}</span>
-              </button>
+              {liveGeoFallbackPrompt ? (
+                <button
+                  type="button"
+                  id="btn-banner-pick-city"
+                  className="pill-btn primary"
+                  onClick={() => setLocationSheetOpen(true)}
+                >
+                  <MapPin size={13} />
+                  <span>Pick city</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  id="btn-banner-sync"
+                  className="pill-btn primary"
+                  onClick={handleQuickGpsSync}
+                  disabled={quickLocating}
+                >
+                  <Navigation size={13} />
+                  <span>{quickLocating ? 'Locating…' : 'Sync'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="pill-btn ghost"
@@ -1020,18 +1250,6 @@ export function App() {
                   </button>
                 ))}
               </div>
-
-              <button
-                type="button"
-                id="btn-refresh-weather"
-                className="refresh-btn"
-                onClick={() => void handleManualRefresh()}
-                disabled={weatherLoading}
-                aria-label="Refresh weather"
-                title="Refresh weather"
-              >
-                <RefreshCw size={15} className={weatherLoading ? 'spin' : ''} />
-              </button>
             </div>
 
             <section className="cards-grid" aria-label="Friends weather overview">
@@ -1047,7 +1265,7 @@ export function App() {
                     weather={weather}
                     unit={unit}
                     isSelf={member.uid === selfUid}
-                    isLoading={weatherLoading || anyMissingWeather}
+                    isLoading={weatherLoading || (!weatherStats && anyMissingWeather)}
                     now={now}
                     onSetSelfCity={() => setLocationSheetOpen(true)}
                   />
@@ -1057,7 +1275,17 @@ export function App() {
 
             <footer className="board-footnote">
               <span>Tap any card for details</span>
-              {weatherStats && (
+              {weatherLoading || autoLocationSyncing ? (
+                <>
+                  <span>·</span>
+                  <span>Syncing…</span>
+                </>
+              ) : weatherStats?.usedStaleFallback ? (
+                <>
+                  <span>·</span>
+                  <span>Offline · cached weather</span>
+                </>
+              ) : weatherStats ? (
                 <>
                   <span>·</span>
                   <span>
@@ -1065,7 +1293,7 @@ export function App() {
                     {weatherStats.uniqueCells === 1 ? 'city' : 'cities'} synced
                   </span>
                 </>
-              )}
+              ) : null}
               {isPreviewMode && (
                 <>
                   <span>·</span>

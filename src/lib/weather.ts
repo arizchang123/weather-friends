@@ -47,6 +47,18 @@ function persistCache(): void {
   }
 }
 
+export function getAllCachedWeatherSnapshots(): Record<string, WeatherSnapshot> {
+  hydrateCache();
+  const snapshots: Record<string, WeatherSnapshot> = {};
+  const now = Date.now();
+  for (const [key, entry] of memoryCache.entries()) {
+    if (now - entry.fetchedAt < MAX_STALE_AGE_MS) {
+      snapshots[key] = entry;
+    }
+  }
+  return snapshots;
+}
+
 interface OpenMeteoForecastItem {
   timezone?: string;
   utc_offset_seconds?: number;
@@ -70,12 +82,13 @@ export interface BatchedWeatherResult {
   cacheHits: number;
   fetchedCells: number;
   usedStaleFallback: boolean;
+  hadFetchError: boolean;
 }
 
 /**
  * Deduplicates friends sharing the same rounded 0.1-degree coordinate cell,
- * serves fresh results from a 20-minute local cache, and fetches any missing
- * cells in a single batched Open-Meteo forecast request.
+ * serves fresh results from a 20-minute local cache (unless forceRefresh is set),
+ * and fetches any missing or stale cells in a single batched Open-Meteo request.
  */
 export async function fetchBatchedWeather(
   locations: Array<{ lat: number; lon: number }>,
@@ -111,6 +124,7 @@ export async function fetchBatchedWeather(
 
   let fetchedCells = 0;
   let usedStaleFallback = false;
+  let hadFetchError = false;
 
   for (let i = 0; i < toFetch.length; i += BATCH_CHUNK_SIZE) {
     const chunk = toFetch.slice(i, i + BATCH_CHUNK_SIZE);
@@ -157,6 +171,7 @@ export async function fetchBatchedWeather(
       if (error instanceof DOMException && error.name === 'AbortError') {
         throw error;
       }
+      hadFetchError = true;
       // Graceful stale fallback if offline or rate-limited.
       for (const cell of chunk) {
         const stale = memoryCache.get(cell.key);
@@ -178,6 +193,7 @@ export async function fetchBatchedWeather(
     cacheHits,
     fetchedCells,
     usedStaleFallback,
+    hadFetchError,
   };
 }
 

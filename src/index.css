@@ -323,12 +323,10 @@ a:focus-visible {
   transform: scale(0.97);
 }
 
-/* Controls strip (Sort + Refresh) */
+/* Controls strip (Sort) */
 .controls-strip {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
 }
 
 .sort-pills {
@@ -367,23 +365,6 @@ a:focus-visible {
   color: var(--text);
   background: var(--bg-surface);
   border-color: var(--border-strong);
-}
-
-.refresh-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-  flex-shrink: 0;
-  transition: color 0.15s ease, background 0.15s ease;
-}
-
-.refresh-btn:hover {
-  color: var(--text);
-  background: var(--bg-surface);
 }
 
 .spin {

@@ -242,10 +242,44 @@ export async function reverseGeocodeCoarse(
   };
 }
 
+export type GeolocationFailureReason = 'denied' | 'timeout' | 'unavailable';
+
+export class GeolocationLookupError extends Error {
+  reason: GeolocationFailureReason;
+
+  constructor(message: string, reason: GeolocationFailureReason) {
+    super(message);
+    this.name = 'GeolocationLookupError';
+    this.reason = reason;
+  }
+}
+
+export async function getGeolocationPermissionState(): Promise<
+  'granted' | 'prompt' | 'denied' | 'unknown'
+> {
+  if (!('geolocation' in navigator)) return 'denied';
+  try {
+    if ('permissions' in navigator && typeof navigator.permissions?.query === 'function') {
+      const status = await navigator.permissions.query({ name: 'geolocation' });
+      if (status.state === 'granted' || status.state === 'prompt' || status.state === 'denied') {
+        return status.state;
+      }
+    }
+  } catch {
+    // Some browsers (including older Safari) reject permissions.query for geolocation.
+  }
+  return 'unknown';
+}
+
 export function requestForegroundCity(): Promise<CoarseLocation> {
   return new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {
-      reject(new Error('Location is unavailable in this browser. Search for your city instead.'));
+      reject(
+        new GeolocationLookupError(
+          'Location is unavailable in this browser. Search for your city instead.',
+          'unavailable',
+        ),
+      );
       return;
     }
 
@@ -270,17 +304,32 @@ export function requestForegroundCity(): Promise<CoarseLocation> {
       },
       (error) => {
         if (error.code === error.PERMISSION_DENIED) {
-          reject(new Error('Location access was declined. You can search for your city below.'));
+          reject(
+            new GeolocationLookupError(
+              'Location access was declined. You can search for your city below.',
+              'denied',
+            ),
+          );
         } else if (error.code === error.TIMEOUT) {
-          reject(new Error('Location lookup timed out. Try again or search manually.'));
+          reject(
+            new GeolocationLookupError(
+              'Location lookup timed out. Try again or search manually.',
+              'timeout',
+            ),
+          );
         } else {
-          reject(new Error('Could not determine location. Search for your city below.'));
+          reject(
+            new GeolocationLookupError(
+              'Could not determine location. Search for your city below.',
+              'unavailable',
+            ),
+          );
         }
       },
       {
         enableHighAccuracy: false,
         timeout: 10_000,
-        maximumAge: 600_000,
+        maximumAge: 180_000,
       },
     );
   });

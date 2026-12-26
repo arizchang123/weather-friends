@@ -100,7 +100,7 @@ function LocationSheetBody({
   return (
     <div className="sheet-stack">
       <p className="sheet-note">
-        City-level only. Coordinates are rounded to ~11 km on your device before saving
+        City-level only (~11 km). Using your current city auto-syncs on app open
         {currentCity ? ` · Currently ${currentCity}` : ''}.
       </p>
 
