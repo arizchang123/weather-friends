@@ -27,7 +27,7 @@ To enable private Google Sign-In friend groups on the free **Firebase Spark** pl
 1. **Create a free Spark project** in the [Firebase Console](https://console.firebase.google.com/?utm_source=antigravity) (keep the default **Spark** plan — do not upgrade to Blaze).
 2. **Enable Google Sign-In:**
    - Go to **Authentication → Sign-in method → Google → Enable**.
-   - Under **Authentication → Settings → Authorized domains**, add `weather-friends.arizchang.com` (and `localhost` is already allowed for local dev).
+   - Under **Authentication → Settings → Authorized domains**, add `weather.arizchang.com` (and `localhost` is already allowed for local dev).
 3. **Create Cloud Firestore:**
    - Go to **Firestore Database → Create database** (Production mode, pick your nearest region).
    - Paste the contents of [`firestore.rules`](./firestore.rules) into **Firestore → Rules** and click **Publish** (or deploy via `firebase deploy --only firestore:rules` if using Firebase CLI locally).
