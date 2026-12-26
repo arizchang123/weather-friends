@@ -18,6 +18,7 @@ import {
   joinFriendGroupByCode,
   leaveFriendGroup,
   normalizeInviteCode,
+  resolveConfirmedGroupId,
   subscribeToGroup,
   subscribeToMembers,
   subscribeToUserProfile,
@@ -38,6 +39,7 @@ const UNIT_STORAGE_KEY = 'weather_friends_unit_v1';
 const SORT_STORAGE_KEY = 'weather_friends_sort_v1';
 const DEMO_SELF_STORAGE_KEY = 'weather_friends_demo_self_v1';
 const SYNC_DISMISSED_KEY = 'weather_friends_sync_dismissed_v1';
+const GROUP_SYNC_RETRY_DELAYS_MS = [400, 1200] as const;
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -141,16 +143,23 @@ export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [confirmedGroupId, setConfirmedGroupId] = useState('');
   const [profileLoadedForUid, setProfileLoadedForUid] = useState('');
   const [liveGroupState, setLiveGroupState] = useState<{
     groupId: string;
     group: FriendGroup | null;
-  }>({ groupId: '', group: null });
+    error: string | null;
+  }>({ groupId: '', group: null, error: null });
   const [liveMembersState, setLiveMembersState] = useState<{
     groupId: string;
     members: FriendMember[];
   }>({ groupId: '', members: [] });
+  const [groupSyncAttempt, setGroupSyncAttempt] = useState(0);
   const [showSampleWithLive, setShowSampleWithLive] = useState(false);
+
+  const activeProfileUnsubRef = useRef<(() => void) | null>(null);
+  const activeGroupUnsubRef = useRef<(() => void) | null>(null);
+  const pendingGroupMutationRef = useRef(false);
 
   // Preview state (used automatically when Firebase is unconfigured, or on explicit preview opt-in)
   const [previewOverride, setPreviewOverride] = useState(false);
@@ -166,7 +175,7 @@ export function App() {
 
   // Sheets, prompts, and subtle feedback
   const [pendingJoinCode, setPendingJoinCode] = useState<string>(readInviteCodeFromUrl);
-  const handledUrlJoinRef = useRef(false);
+  const [dismissedUrlJoin, setDismissedUrlJoin] = useState(false);
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
   const [groupSheetOpen, setGroupSheetOpen] = useState<boolean>(() =>
     Boolean(readInviteCodeFromUrl() && !isFirebaseConfigured),
@@ -205,6 +214,16 @@ export function App() {
     }, 2600);
   }, []);
 
+  const detachProfileListener = useCallback(() => {
+    activeProfileUnsubRef.current?.();
+    activeProfileUnsubRef.current = null;
+  }, []);
+
+  const detachGroupListeners = useCallback(() => {
+    activeGroupUnsubRef.current?.();
+    activeGroupUnsubRef.current = null;
+  }, []);
+
   // Capture Android/Desktop install prompt
   useEffect(() => {
     const handler = (event: Event) => {
@@ -227,19 +246,20 @@ export function App() {
 
     let cancelled = false;
     let currentAuthUid = '';
-    let profileUnsub: (() => void) | null = null;
 
     const authUnsub = onAuthStateChanged(auth, async (nextUser) => {
-      profileUnsub?.();
-      profileUnsub = null;
+      detachProfileListener();
+      detachGroupListeners();
+      pendingGroupMutationRef.current = false;
       currentAuthUid = nextUser?.uid ?? '';
       setUser(nextUser);
 
       if (!nextUser) {
         setProfile(null);
+        setConfirmedGroupId('');
         setProfileLoadedForUid('');
         setPreviewOverride(false);
-        setLiveGroupState({ groupId: '', group: null });
+        setLiveGroupState({ groupId: '', group: null, error: null });
         setLiveMembersState({ groupId: '', members: [] });
         setAuthReady(true);
         return;
@@ -251,13 +271,17 @@ export function App() {
         const ensured = await ensureUserProfile(nextUser, loadSavedUnit());
         if (cancelled || currentAuthUid !== nextUser.uid) return;
         setProfile(ensured);
+        setConfirmedGroupId(ensured.groupId);
         setUnit(ensured.tempUnit);
-        profileUnsub = subscribeToUserProfile(
+        activeProfileUnsubRef.current = subscribeToUserProfile(
           nextUser.uid,
-          (updated) => {
-            if (updated) {
-              setProfile(updated);
-            }
+          (updated, meta) => {
+            if (!updated) return;
+            setProfile(updated);
+            if (pendingGroupMutationRef.current) return;
+            setConfirmedGroupId((prev) =>
+              resolveConfirmedGroupId(prev, updated.groupId, meta.hasPendingWrites),
+            );
           },
           () => {
             notify('Could not sync your profile.');
@@ -277,36 +301,116 @@ export function App() {
 
     return () => {
       cancelled = true;
-      profileUnsub?.();
+      detachProfileListener();
+      detachGroupListeners();
       authUnsub();
     };
-  }, [notify]);
+  }, [detachGroupListeners, detachProfileListener, notify]);
 
-  const activeGroupId = user && profile?.groupId ? profile.groupId : '';
+  const activeGroupId = user && confirmedGroupId ? confirmedGroupId : '';
 
-  // Group & members realtime listeners (gated strictly on authenticated user + groupId)
+  // Group & members realtime listeners (gated strictly on authenticated user + server-confirmed groupId)
   useEffect(() => {
+    detachGroupListeners();
     if (!activeGroupId) return;
 
-    const unsubGroup = subscribeToGroup(
-      activeGroupId,
-      (group) => setLiveGroupState({ groupId: activeGroupId, group }),
-      () => notify('Could not sync group details.'),
-    );
-    const unsubMembers = subscribeToMembers(
-      activeGroupId,
-      (members) => setLiveMembersState({ groupId: activeGroupId, members }),
-      () => notify('Could not sync friend locations.'),
-    );
+    let cancelled = false;
+    let groupRetryTimer: number | null = null;
+    let membersRetryTimer: number | null = null;
+    let groupRetryCount = 0;
+    let membersRetryCount = 0;
+    let unsubGroup: (() => void) | null = null;
+    let unsubMembers: (() => void) | null = null;
+
+    const cleanup = () => {
+      cancelled = true;
+      if (groupRetryTimer !== null) {
+        window.clearTimeout(groupRetryTimer);
+        groupRetryTimer = null;
+      }
+      if (membersRetryTimer !== null) {
+        window.clearTimeout(membersRetryTimer);
+        membersRetryTimer = null;
+      }
+      unsubGroup?.();
+      unsubGroup = null;
+      unsubMembers?.();
+      unsubMembers = null;
+    };
+
+    activeGroupUnsubRef.current = cleanup;
+
+    const attachGroup = () => {
+      if (cancelled) return;
+      unsubGroup?.();
+      unsubGroup = subscribeToGroup(
+        activeGroupId,
+        (group) => {
+          if (cancelled) return;
+          groupRetryCount = 0;
+          setLiveGroupState({ groupId: activeGroupId, group, error: null });
+        },
+        () => {
+          if (cancelled) return;
+          unsubGroup?.();
+          unsubGroup = null;
+          if (groupRetryCount < GROUP_SYNC_RETRY_DELAYS_MS.length) {
+            const delay = GROUP_SYNC_RETRY_DELAYS_MS[groupRetryCount];
+            groupRetryCount += 1;
+            groupRetryTimer = window.setTimeout(attachGroup, delay);
+            return;
+          }
+          setLiveGroupState((prev) =>
+            prev.groupId === activeGroupId && prev.group
+              ? { ...prev, error: 'Could not sync group details.' }
+              : { groupId: activeGroupId, group: null, error: 'Could not sync group details.' },
+          );
+          notify('Could not sync group details.');
+        },
+      );
+    };
+
+    const attachMembers = () => {
+      if (cancelled) return;
+      unsubMembers?.();
+      unsubMembers = subscribeToMembers(
+        activeGroupId,
+        (members) => {
+          if (cancelled) return;
+          membersRetryCount = 0;
+          setLiveMembersState({ groupId: activeGroupId, members });
+        },
+        () => {
+          if (cancelled) return;
+          unsubMembers?.();
+          unsubMembers = null;
+          if (membersRetryCount < GROUP_SYNC_RETRY_DELAYS_MS.length) {
+            const delay = GROUP_SYNC_RETRY_DELAYS_MS[membersRetryCount];
+            membersRetryCount += 1;
+            membersRetryTimer = window.setTimeout(attachMembers, delay);
+            return;
+          }
+          notify('Could not sync friend locations.');
+        },
+      );
+    };
+
+    attachGroup();
+    attachMembers();
 
     return () => {
-      unsubGroup();
-      unsubMembers();
+      if (activeGroupUnsubRef.current === cleanup) {
+        activeGroupUnsubRef.current = null;
+      }
+      cleanup();
     };
-  }, [activeGroupId, notify]);
+  }, [activeGroupId, groupSyncAttempt, detachGroupListeners, notify]);
 
   const liveGroup = activeGroupId && liveGroupState.groupId === activeGroupId
     ? liveGroupState.group
+    : null;
+  const groupSyncError = activeGroupId && liveGroupState.groupId === activeGroupId
+    ? liveGroupState.error
     : null;
   const liveMembers = useMemo(
     () => (activeGroupId && liveMembersState.groupId === activeGroupId ? liveMembersState.members : []),
@@ -323,13 +427,26 @@ export function App() {
   const showSignInGate = Boolean(isFirebaseConfigured && authReady && !user && !previewOverride);
   const isPreviewMode = Boolean(!isLiveSignedIn && (!isFirebaseConfigured || previewOverride));
 
-  // If the user opened an invite link (?join=CODE), open the group sheet once signed in.
+  const alreadyInPendingGroup = Boolean(
+    isLiveSignedIn && liveGroup && pendingJoinCode && liveGroup.inviteCode === pendingJoinCode,
+  );
+  const effectivePendingJoinCode = alreadyInPendingGroup ? '' : pendingJoinCode;
+  const isGroupSheetOpen =
+    groupSheetOpen ||
+    Boolean(
+      isLiveSignedIn &&
+        !isProfileLoading &&
+        !isGroupLoading &&
+        effectivePendingJoinCode &&
+        !dismissedUrlJoin,
+    );
+
+  // Clean up redundant ?join= param if the signed-in user is already in that group.
   useEffect(() => {
-    if (isLiveSignedIn && !isProfileLoading && pendingJoinCode && !handledUrlJoinRef.current) {
-      handledUrlJoinRef.current = true;
-      setGroupSheetOpen(true);
+    if (alreadyInPendingGroup) {
+      clearInviteCodeFromUrl();
     }
-  }, [isLiveSignedIn, isProfileLoading, pendingJoinCode]);
+  }, [alreadyInPendingGroup]);
 
   const activeGroup = isPreviewMode ? DEMO_GROUP : liveGroup;
 
@@ -502,13 +619,13 @@ export function App() {
       return;
     }
 
-    if (!user || !profile?.groupId) {
+    if (!user || !activeGroupId) {
       setGroupSheetOpen(true);
       notify('Join or create a group first');
       return;
     }
 
-    await updateMemberLocation(profile.groupId, user.uid, location, source);
+    await updateMemberLocation(activeGroupId, user.uid, location, source);
     setSyncPromptDismissed(true);
     notify(`Checked in to ${location.city}`);
   };
@@ -549,7 +666,7 @@ export function App() {
     }
 
     if (!user) return;
-    await updateMemberProfile(user.uid, profile?.groupId || null, patch);
+    await updateMemberProfile(user.uid, activeGroupId || null, patch);
     notify('Profile updated');
   };
 
@@ -574,23 +691,97 @@ export function App() {
 
   const handleCreateGroup = async (groupName: string) => {
     if (!user || !profile) return;
-    const created = await createFriendGroup(user, profile, groupName);
-    notify(`Group created · Code ${created.inviteCode}`);
+    const previousGroupId = activeGroupId;
+    let commitStarted = false;
+    try {
+      const created = await createFriendGroup(user, profile, groupName, {
+        onBeforeCommit: () => {
+          commitStarted = true;
+          pendingGroupMutationRef.current = true;
+          detachGroupListeners();
+          setConfirmedGroupId('');
+        },
+      });
+      pendingGroupMutationRef.current = false;
+      setLiveGroupState({
+        groupId: created.groupId,
+        group: {
+          id: created.groupId,
+          name: created.groupName,
+          inviteCode: created.inviteCode,
+          createdBy: user.uid,
+          createdAtMs: Date.now(),
+        },
+        error: null,
+      });
+      setConfirmedGroupId(created.groupId);
+      setGroupSheetOpen(true);
+      setPendingJoinCode('');
+      clearInviteCodeFromUrl();
+      notify(`Group created · Code ${created.inviteCode}`);
+    } catch (error) {
+      pendingGroupMutationRef.current = false;
+      if (commitStarted && previousGroupId) {
+        setConfirmedGroupId(previousGroupId);
+        setGroupSyncAttempt((n) => n + 1);
+      }
+      throw error;
+    }
   };
 
   const handleJoinGroup = async (code: string) => {
     if (!user || !profile) return;
-    const joined = await joinFriendGroupByCode(user, profile, code);
-    setPendingJoinCode('');
-    clearInviteCodeFromUrl();
-    notify(`Joined ${joined.groupName}`);
+    const previousGroupId = activeGroupId;
+    let commitStarted = false;
+    try {
+      const joined = await joinFriendGroupByCode(user, profile, code, {
+        onBeforeCommit: () => {
+          commitStarted = true;
+          pendingGroupMutationRef.current = true;
+          detachGroupListeners();
+          setConfirmedGroupId('');
+        },
+      });
+      pendingGroupMutationRef.current = false;
+      setConfirmedGroupId(joined.groupId);
+      setPendingJoinCode('');
+      setDismissedUrlJoin(true);
+      clearInviteCodeFromUrl();
+      notify(`Joined ${joined.groupName}`);
+    } catch (error) {
+      pendingGroupMutationRef.current = false;
+      if (commitStarted && previousGroupId) {
+        setConfirmedGroupId(previousGroupId);
+        setGroupSyncAttempt((n) => n + 1);
+      }
+      throw error;
+    }
   };
 
   const handleLeaveGroup = async () => {
-    if (!user || !profile?.groupId) return;
-    await leaveFriendGroup(user.uid, profile.groupId);
-    setShowSampleWithLive(false);
-    notify('Left friend group');
+    if (!user || !activeGroupId) return;
+    const previousGroupId = activeGroupId;
+    pendingGroupMutationRef.current = true;
+    detachGroupListeners();
+    setConfirmedGroupId('');
+    try {
+      await leaveFriendGroup(user.uid, previousGroupId);
+      pendingGroupMutationRef.current = false;
+      setLiveGroupState({ groupId: '', group: null, error: null });
+      setLiveMembersState({ groupId: '', members: [] });
+      setShowSampleWithLive(false);
+      notify('Left friend group');
+    } catch (error) {
+      pendingGroupMutationRef.current = false;
+      setConfirmedGroupId(previousGroupId);
+      setGroupSyncAttempt((n) => n + 1);
+      throw error;
+    }
+  };
+
+  const handleRetryGroupSync = () => {
+    setLiveGroupState({ groupId: '', group: null, error: null });
+    setGroupSyncAttempt((n) => n + 1);
   };
 
   const handleInstallPwa = async () => {
@@ -600,8 +791,13 @@ export function App() {
     setInstallPrompt(null);
   };
 
-  const showJoinPromptCard = Boolean(!isSessionLoading && isLiveSignedIn && !activeGroup);
-  const showBoard = !isSessionLoading && !showSignInGate && !showJoinPromptCard;
+  const showGroupErrorCard = Boolean(
+    !isSessionLoading && isLiveSignedIn && !activeGroup && groupSyncError,
+  );
+  const showJoinPromptCard = Boolean(
+    !isSessionLoading && isLiveSignedIn && !activeGroup && !groupSyncError,
+  );
+  const showBoard = !isSessionLoading && !showSignInGate && !showJoinPromptCard && !showGroupErrorCard;
   const needsCityPrompt =
     showBoard &&
     !syncPromptDismissed &&
@@ -622,9 +818,11 @@ export function App() {
       ? 'Sign in to sync'
       : isPreviewMode
         ? `Preview · ${displayedMembers.length} friends`
-        : activeGroup
-          ? `${liveMembers.length} ${liveMembers.length === 1 ? 'friend' : 'friends'}`
-          : 'No group yet';
+        : showGroupErrorCard
+          ? 'Sync issue'
+          : activeGroup
+            ? `${liveMembers.length} ${liveMembers.length === 1 ? 'friend' : 'friends'}`
+            : 'No group yet';
 
   return (
     <div className="app-shell">
@@ -634,7 +832,7 @@ export function App() {
             <h1 className="brand-title">{headerTitle}</h1>
             <div className="brand-subtitle">
               <span
-                className={`brand-dot ${isPreviewMode || showSignInGate || isSessionLoading ? 'preview' : ''}`}
+                className={`brand-dot ${isPreviewMode || showSignInGate || isSessionLoading || showGroupErrorCard ? 'preview' : ''}`}
                 aria-hidden="true"
               />
               <span>{headerSubtitle}</span>
@@ -752,6 +950,41 @@ export function App() {
             onSignIn={handleSignIn}
             onExplorePreview={() => setPreviewOverride(true)}
           />
+        ) : showGroupErrorCard ? (
+          <section className="empty-state" role="alert">
+            <h2>Couldn’t sync group details</h2>
+            <p>
+              We couldn’t reach your friend group right now. Try syncing again, or join or create a
+              group.
+            </p>
+            <div
+              style={{
+                display: 'flex',
+                gap: 8,
+                marginTop: 6,
+                flexWrap: 'wrap',
+                justifyContent: 'center',
+              }}
+            >
+              <button
+                type="button"
+                className="pill-btn primary"
+                style={{ height: 40, padding: '0 18px' }}
+                onClick={handleRetryGroupSync}
+              >
+                <RefreshCw size={15} />
+                <span>Try again</span>
+              </button>
+              <button
+                type="button"
+                className="pill-btn ghost"
+                style={{ height: 40, padding: '0 14px' }}
+                onClick={() => setGroupSheetOpen(true)}
+              >
+                <span>Group options</span>
+              </button>
+            </div>
+          </section>
         ) : showJoinPromptCard ? (
           <section className="empty-state">
             <h2>Start or join your friend group</h2>
@@ -882,13 +1115,22 @@ export function App() {
       />
 
       <GroupSheet
-        open={groupSheetOpen}
-        onClose={() => setGroupSheetOpen(false)}
+        open={isGroupSheetOpen}
+        onClose={() => {
+          setGroupSheetOpen(false);
+          if (pendingJoinCode) {
+            setDismissedUrlJoin(true);
+          }
+          if (isLiveSignedIn && activeGroup && pendingJoinCode) {
+            setPendingJoinCode('');
+            clearInviteCodeFromUrl();
+          }
+        }}
         isPreviewMode={isPreviewMode}
         isSignedIn={isLiveSignedIn}
         activeGroup={activeGroup}
         memberCount={isPreviewMode ? demoMembers.length : liveMembers.length}
-        pendingJoinCode={pendingJoinCode}
+        pendingJoinCode={effectivePendingJoinCode}
         showSampleWithLive={showSampleWithLive}
         onToggleSampleWithLive={setShowSampleWithLive}
         onSignIn={handleSignIn}
@@ -913,6 +1155,10 @@ export function App() {
         onChangeUnit={handleChangeUnit}
         onSignIn={handleSignIn}
         onSignOut={async () => {
+          detachGroupListeners();
+          detachProfileListener();
+          pendingGroupMutationRef.current = false;
+          setConfirmedGroupId('');
           await signOutUser();
           notify('Signed out');
         }}

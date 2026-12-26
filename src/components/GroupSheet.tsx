@@ -38,7 +38,9 @@ function GroupSheetBody({
   onNotify,
 }: Omit<GroupSheetProps, 'open'>) {
   const [tab, setTab] = useState<'join' | 'create'>('join');
-  const [switchMode, setSwitchMode] = useState(Boolean(pendingJoinCode && !activeGroup));
+  const [switchMode, setSwitchMode] = useState(
+    Boolean(pendingJoinCode && (!activeGroup || activeGroup.inviteCode !== pendingJoinCode)),
+  );
   const [joinCode, setJoinCode] = useState(pendingJoinCode);
   const [groupName, setGroupName] = useState('');
   const [copied, setCopied] = useState(false);

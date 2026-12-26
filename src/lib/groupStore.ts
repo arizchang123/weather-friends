@@ -114,30 +114,67 @@ export async function ensureUserProfile(
   }
 }
 
+export interface ProfileSnapshotMeta {
+  hasPendingWrites: boolean;
+  fromCache: boolean;
+}
+
+export interface GroupMutationOptions {
+  initialLocation?: CoarseLocation & { source: LocationSource };
+  onBeforeCommit?: () => void;
+}
+
+/**
+ * Computes the server-safe group ID to subscribe to when `users/{uid}` updates.
+ *
+ * Firestore emits local optimistic snapshots (`hasPendingWrites: true`) synchronously
+ * as soon as `writeBatch().commit()` starts, before the server commits
+ * `groups/{groupId}/members/{uid}`. Subscribing to a new group during that window
+ * hits `PERMISSION_DENIED` on the server and permanently terminates the listener.
+ */
+export function resolveConfirmedGroupId(
+  currentConfirmedGroupId: string,
+  nextProfileGroupId: string,
+  hasPendingWrites: boolean,
+): string {
+  if (!hasPendingWrites) {
+    return nextProfileGroupId;
+  }
+  return nextProfileGroupId === currentConfirmedGroupId ? currentConfirmedGroupId : '';
+}
+
 export function subscribeToUserProfile(
   uid: string,
-  onProfile: (profile: UserProfile | null) => void,
+  onProfile: (profile: UserProfile | null, meta: ProfileSnapshotMeta) => void,
   onError?: (error: Error) => void,
 ): Unsubscribe {
   if (!db) return () => {};
   const ref = doc(db, 'users', uid);
   return onSnapshot(
     ref,
+    { includeMetadataChanges: true },
     (snap) => {
+      const meta: ProfileSnapshotMeta = {
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+        fromCache: snap.metadata.fromCache,
+      };
       if (!snap.exists()) {
-        onProfile(null);
+        onProfile(null, meta);
         return;
       }
       const data = snap.data();
-      onProfile({
-        uid,
-        displayName: String(data.displayName || 'Friend'),
-        avatarEmoji: String(data.avatarEmoji || '☀️'),
-        photoURL: sanitizePhotoUrl(typeof data.photoURL === 'string' ? data.photoURL : ''),
-        groupId: typeof data.groupId === 'string' ? data.groupId : '',
-        tempUnit: data.tempUnit === 'C' ? 'C' : 'F',
-        updatedAtMs: toMillis(data.updatedAt),
-      });
+      onProfile(
+        {
+          uid,
+          displayName: String(data.displayName || 'Friend'),
+          avatarEmoji: String(data.avatarEmoji || '☀️'),
+          photoURL: sanitizePhotoUrl(typeof data.photoURL === 'string' ? data.photoURL : ''),
+          groupId: typeof data.groupId === 'string' ? data.groupId : '',
+          tempUnit: data.tempUnit === 'C' ? 'C' : 'F',
+          updatedAtMs: toMillis(data.updatedAt),
+        },
+        meta,
+      );
     },
     (error) => {
       try {
@@ -153,10 +190,11 @@ export async function createFriendGroup(
   user: User,
   profile: UserProfile,
   rawGroupName: string,
-  initialLocation?: CoarseLocation & { source: LocationSource },
-): Promise<{ groupId: string; inviteCode: string }> {
+  options?: GroupMutationOptions,
+): Promise<{ groupId: string; groupName: string; inviteCode: string }> {
   if (!db) throw new Error('Firebase is not configured.');
 
+  const initialLocation = options?.initialLocation;
   const groupName = rawGroupName.trim().slice(0, 40) || 'Weather Friends';
   const groupRef = doc(collection(db, 'groups'));
   const groupId = groupRef.id;
@@ -223,9 +261,11 @@ export async function createFriendGroup(
     { merge: true },
   );
 
+  options?.onBeforeCommit?.();
+
   try {
     await batch.commit();
-    return { groupId, inviteCode };
+    return { groupId, groupName, inviteCode };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `groups/${groupId}`);
   }
@@ -235,10 +275,11 @@ export async function joinFriendGroupByCode(
   user: User,
   profile: UserProfile,
   rawCode: string,
-  initialLocation?: CoarseLocation & { source: LocationSource },
+  options?: GroupMutationOptions,
 ): Promise<{ groupId: string; groupName: string }> {
   if (!db) throw new Error('Firebase is not configured.');
 
+  const initialLocation = options?.initialLocation;
   const code = normalizeInviteCode(rawCode);
   if (!/^[A-Z0-9]{6,8}$/.test(code)) {
     throw new Error('Enter a valid 6-character invite code.');
@@ -311,6 +352,8 @@ export async function joinFriendGroupByCode(
     },
     { merge: true },
   );
+
+  options?.onBeforeCommit?.();
 
   try {
     await batch.commit();
