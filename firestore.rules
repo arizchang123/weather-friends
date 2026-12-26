@@ -1,0 +1,308 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection /users/{uid} (ID: Firebase Auth UID) ->
+//     uid: string (required, immutable, == uid, size <= 128),
+//     displayName: string (required, 1..40),
+//     avatarEmoji: string (required, 1..16),
+//     photoURL: string (optional, empty or https:// URL, size <= 512),
+//     groupId: string (required, empty or valid group doc ID matching /^[A-Za-z0-9_-]{1,64}$/, verified member on change),
+//     tempUnit: string (required, 'F' or 'C'),
+//     updatedAt: timestamp (required, == request.time)
+// - Collection /invites/{code} (ID: uppercase 6-8 char invite code) ->
+//     code: string (required, immutable, == code, ^[A-Z0-9]{6,8}$),
+//     groupId: string (required, immutable, valid doc ID, matches group createdBy caller with same inviteCode and name),
+//     groupName: string (required, immutable, 1..40, must match parent group.name),
+//     createdBy: string (required, immutable, == request.auth.uid, size <= 128),
+//     createdAt: timestamp (required, immutable, == request.time)
+// - Collection /groups/{groupId} (ID: valid doc ID matching /^[A-Za-z0-9_-]{1,64}$/) ->
+//     name: string (required, 1..40),
+//     inviteCode: string (required, immutable, ^[A-Z0-9]{6,8}$),
+//     createdBy: string (required, immutable, == request.auth.uid, size <= 128),
+//     createdAt: timestamp (required, immutable, == request.time)
+// - Subcollection /groups/{groupId}/members/{memberUid} (ID: member's Firebase Auth UID) ->
+//     uid: string (required, immutable, == memberUid, size <= 128),
+//     displayName: string (required, 1..40),
+//     avatarEmoji: string (required, 1..16),
+//     photoURL: string (optional, empty or https:// URL, size <= 512),
+//     role: string (required, immutable, 'owner' only for group.createdBy else 'member'),
+//     inviteCode: string (required, immutable, must equal parent group.inviteCode AND match active /invites/{code}),
+//     city: string (required, 0..80; empty when locationSource == 'unset', non-empty otherwise),
+//     country: string (required, 0..40; empty when locationSource == 'unset'),
+//     lat: number (required, -90..90, coarse client-rounded to 0.1 deg),
+//     lon: number (required, -180..180, coarse client-rounded to 0.1 deg),
+//     locationSource: string (required, 'gps' | 'manual' | 'unset'),
+//     joinedAt: timestamp (required, immutable, == request.time on create),
+//     updatedAt: timestamp (required, == request.time)
+//
+// Access Matrix:
+// - /users/{uid}:
+//     get: owner only; list: denied;
+//     create: owner only (validated; updatedAt == request.time; groupId empty or verified member via existsAfter);
+//     update: owner only (validated; uid immutable; updatedAt == request.time; groupId empty, unchanged, or verified member via existsAfter);
+//     delete: owner only
+// - /invites/{code}:
+//     get: any signed-in user (single-code lookup); list: denied (no enumeration);
+//     create: creator of new group or active group owner (validated against getAfter group doc for createdBy, inviteCode, name;
+//       caller must be an active member after batch; createdAt == request.time);
+//     update: denied;
+//     delete: active group owner only
+// - /groups/{groupId}:
+//     get: active group members only; list: denied;
+//     create: signed-in user setting createdBy == auth.uid, valid doc ID, createdAt == request.time, and atomic owner member creation;
+//     update: active group owner only (name only; createdBy, createdAt, inviteCode immutable);
+//     delete: denied from clients (prevent orphaned subcollection hijacking; use Admin SDK for recursive cleanup)
+// - /groups/{groupId}/members/{memberUid}:
+//     get/list: active group members only;
+//     create: self only with valid groupId, active /invites/{code} pointing to groupId AND matching parent group.inviteCode
+//       verified via getAfter (owner role only for group.createdBy; joinedAt == updatedAt == request.time);
+//     update: self only while parent group exists (displayName, avatarEmoji, photoURL, city, country, lat, lon, locationSource, updatedAt;
+//       uid, role, inviteCode, joinedAt immutable; updatedAt == request.time);
+//     delete: self or active group owner
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidDocId(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{1,64}$');
+    }
+
+    function isValidOptionalPhotoUrl(data) {
+      return !('photoURL' in data)
+        || (data.photoURL is string
+          && data.photoURL.size() <= 512
+          && (data.photoURL == '' || data.photoURL.matches('^https://.*')));
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.matches('^[A-Z0-9]{6,8}$');
+    }
+
+    function isGroupMember(groupId) {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/groups/$(groupId))
+        && exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+    }
+
+    function isGroupOwner(groupId) {
+      return isGroupMember(groupId)
+        && get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy == request.auth.uid;
+    }
+
+    function isValidUser(data, uid) {
+      return hasRequiredFields(data, ['uid', 'displayName', 'avatarEmoji', 'groupId', 'tempUnit', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['uid', 'displayName', 'avatarEmoji', 'photoURL', 'groupId', 'tempUnit', 'updatedAt'])
+        && data.uid is string
+        && data.uid == uid
+        && data.uid.size() <= 128
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 40
+        && data.avatarEmoji is string
+        && data.avatarEmoji.size() >= 1
+        && data.avatarEmoji.size() <= 16
+        && isValidOptionalPhotoUrl(data)
+        && (data.groupId == '' || isValidDocId(data.groupId))
+        && (data.tempUnit == 'F' || data.tempUnit == 'C')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGroup(data) {
+      return hasRequiredFields(data, ['name', 'inviteCode', 'createdBy', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['name', 'inviteCode', 'createdBy', 'createdAt'])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 40
+        && isValidInviteCode(data.inviteCode)
+        && data.createdBy is string
+        && data.createdBy.size() >= 1
+        && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInvite(data, code) {
+      return hasRequiredFields(data, ['code', 'groupId', 'groupName', 'createdBy', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['code', 'groupId', 'groupName', 'createdBy', 'createdAt'])
+        && isValidInviteCode(code)
+        && data.code == code
+        && isValidDocId(data.groupId)
+        && data.groupName is string
+        && data.groupName.size() >= 1
+        && data.groupName.size() <= 40
+        && data.createdBy is string
+        && data.createdBy.size() >= 1
+        && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLocationFields(data) {
+      return data.city is string
+        && data.city.size() <= 80
+        && data.country is string
+        && data.country.size() <= 40
+        && data.lat is number
+        && data.lat >= -90
+        && data.lat <= 90
+        && data.lon is number
+        && data.lon >= -180
+        && data.lon <= 180
+        && ((data.locationSource == 'unset'
+            && data.city == ''
+            && data.country == ''
+            && data.lat == 0
+            && data.lon == 0)
+          || ((data.locationSource == 'gps' || data.locationSource == 'manual')
+            && data.city.size() >= 1));
+    }
+
+    function isValidMember(data, memberUid) {
+      return hasRequiredFields(data, [
+          'uid',
+          'displayName',
+          'avatarEmoji',
+          'role',
+          'inviteCode',
+          'city',
+          'country',
+          'lat',
+          'lon',
+          'locationSource',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'uid',
+          'displayName',
+          'avatarEmoji',
+          'photoURL',
+          'role',
+          'inviteCode',
+          'city',
+          'country',
+          'lat',
+          'lon',
+          'locationSource',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == memberUid
+        && data.uid.size() <= 128
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 40
+        && data.avatarEmoji is string
+        && data.avatarEmoji.size() >= 1
+        && data.avatarEmoji.size() <= 16
+        && isValidOptionalPhotoUrl(data)
+        && (data.role == 'owner' || data.role == 'member')
+        && isValidInviteCode(data.inviteCode)
+        && isValidLocationFields(data)
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid)
+        && isValidUser(request.resource.data, uid)
+        && request.resource.data.updatedAt == request.time
+        && (request.resource.data.groupId == ''
+          || existsAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)/members/$(uid)));
+      allow update: if isOwner(uid)
+        && isValidUser(request.resource.data, uid)
+        && areImmutableFieldsUnchanged(['uid'])
+        && request.resource.data.updatedAt == request.time
+        && (request.resource.data.groupId == ''
+          || request.resource.data.groupId == resource.data.groupId
+          || existsAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)/members/$(uid)));
+      allow delete: if isOwner(uid);
+    }
+
+    match /invites/{code} {
+      allow get: if isAuthenticated() && isValidInviteCode(code);
+      allow list: if false;
+      allow create: if isAuthenticated()
+        && isValidInvite(request.resource.data, code)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && (!exists(/databases/$(database)/documents/groups/$(request.resource.data.groupId))
+          || isGroupMember(request.resource.data.groupId))
+        && existsAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId))
+        && existsAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)/members/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.createdBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.inviteCode == code
+        && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.name == request.resource.data.groupName;
+      allow update: if false;
+      allow delete: if isGroupOwner(resource.data.groupId);
+    }
+
+    match /groups/{groupId} {
+      allow get: if isGroupMember(groupId);
+      allow list: if false;
+      allow create: if isAuthenticated()
+        && isValidDocId(groupId)
+        && isValidGroup(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+      allow update: if isGroupOwner(groupId)
+        && isValidGroup(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdBy', 'createdAt', 'inviteCode']);
+      allow delete: if false;
+
+      match /members/{memberUid} {
+        allow get, list: if isGroupMember(groupId);
+        allow create: if isOwner(memberUid)
+          && isValidDocId(groupId)
+          && isValidMember(request.resource.data, memberUid)
+          && request.resource.data.joinedAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/groups/$(groupId))
+          && existsAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode))
+          && getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.groupId == groupId
+          && request.resource.data.inviteCode == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.inviteCode
+          && (request.resource.data.role == 'member'
+            || (request.resource.data.role == 'owner'
+              && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.createdBy == request.auth.uid));
+        allow update: if isOwner(memberUid)
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && isValidMember(request.resource.data, memberUid)
+          && request.resource.data.updatedAt == request.time
+          && areImmutableFieldsUnchanged(['uid', 'role', 'inviteCode', 'joinedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'displayName',
+            'avatarEmoji',
+            'photoURL',
+            'city',
+            'country',
+            'lat',
+            'lon',
+            'locationSource',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(memberUid) || isGroupOwner(groupId);
+      }
+    }
+  }
+}

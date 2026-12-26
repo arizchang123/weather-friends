@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private preferences and active friend group pointer for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User's short display name.",
+          "maxLength": 40
+        },
+        "avatarEmoji": {
+          "type": "string",
+          "description": "Single emoji avatar chosen by the user.",
+          "maxLength": 16
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google profile photo URL.",
+          "maxLength": 512
+        },
+        "groupId": {
+          "type": "string",
+          "description": "Active friend group document ID (empty string when not in a group).",
+          "maxLength": 64
+        },
+        "tempUnit": {
+          "type": "string",
+          "description": "Preferred temperature unit: F or C.",
+          "pattern": "^[FC]$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of the last profile update."
+        }
+      },
+      "required": ["uid", "displayName", "avatarEmoji", "groupId", "tempUnit", "updatedAt"]
+    },
+    "InviteCode": {
+      "title": "Invite Code",
+      "description": "Single-lookup invite code mapping to a friend group without exposing group listings.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Uppercase alphanumeric invite code matching document ID.",
+          "pattern": "^[A-Z0-9]{6,8}$"
+        },
+        "groupId": {
+          "type": "string",
+          "description": "Target friend group ID.",
+          "maxLength": 64
+        },
+        "groupName": {
+          "type": "string",
+          "description": "Display name of the friend group.",
+          "maxLength": 40
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the user who created the group invite.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Server timestamp when the invite was created."
+        }
+      },
+      "required": ["code", "groupId", "groupName", "createdBy", "createdAt"]
+    },
+    "FriendGroup": {
+      "title": "Friend Group",
+      "description": "Private friend-group metadata readable only by members.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the friend group.",
+          "maxLength": 40
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Shared invite code required to join the group.",
+          "pattern": "^[A-Z0-9]{6,8}$"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the group owner.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Server timestamp when the group was created."
+        }
+      },
+      "required": ["name", "inviteCode", "createdBy", "createdAt"]
+    },
+    "GroupMember": {
+      "title": "Group Member",
+      "description": "Coarse city-level location and weather display profile for one friend in a group.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Friend's short display name.",
+          "maxLength": 40
+        },
+        "avatarEmoji": {
+          "type": "string",
+          "description": "Emoji avatar displayed on the weather card.",
+          "maxLength": 16
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile image URL.",
+          "maxLength": 512
+        },
+        "role": {
+          "type": "string",
+          "description": "Membership role: owner or member.",
+          "pattern": "^(owner|member)$"
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Invite code supplied at join time and verified against the parent group.",
+          "pattern": "^[A-Z0-9]{6,8}$"
+        },
+        "city": {
+          "type": "string",
+          "description": "Human-readable city label (e.g., San Francisco, CA).",
+          "maxLength": 80
+        },
+        "country": {
+          "type": "string",
+          "description": "Short country or region label.",
+          "maxLength": 40
+        },
+        "lat": {
+          "type": "number",
+          "description": "Coarse latitude rounded to 1 decimal place (~11 km)."
+        },
+        "lon": {
+          "type": "number",
+          "description": "Coarse longitude rounded to 1 decimal place (~11 km)."
+        },
+        "locationSource": {
+          "type": "string",
+          "description": "Whether location was set via foreground gps or manual search.",
+          "pattern": "^(gps|manual|unset)$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "description": "Server timestamp when the member joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of the last location or profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "avatarEmoji",
+        "role",
+        "inviteCode",
+        "city",
+        "country",
+        "lat",
+        "lon",
+        "locationSource",
+        "joinedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": "UserProfile",
+      "description": "Private user settings and active group pointer."
+    },
+    "/invites/{code}": {
+      "schema": "InviteCode",
+      "description": "Single-document lookup mapping an invite code to a group."
+    },
+    "/groups/{groupId}": {
+      "schema": "FriendGroup",
+      "description": "Friend group metadata accessible only to its members."
+    },
+    "/groups/{groupId}/members/{memberUid}": {
+      "schema": "GroupMember",
+      "description": "Coarse city-level locations for each member in a friend group."
+    }
+  }
+}
