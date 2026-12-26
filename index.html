@@ -11,11 +11,11 @@
       name="description"
       content="Minimalistic city-level social weather board for close friend groups."
     />
-    <meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#0a0d12" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#f5f5f3" media="(prefers-color-scheme: light)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Weather Friends" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
@@ -28,7 +28,7 @@
     />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><header class="app-header" aria-hidden="true"></header></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

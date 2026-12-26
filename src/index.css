@@ -9,7 +9,7 @@
   --bg-elevated: #141821;
   --bg-surface: rgba(255, 255, 255, 0.06);
   --bg-surface-hover: rgba(255, 255, 255, 0.11);
-  --bg-header: rgba(10, 13, 18, 0.78);
+  --bg-header: #0a0d12;
   --bg-sheet: #141821;
   --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.16);
@@ -34,7 +34,7 @@
     --bg-elevated: #ffffff;
     --bg-surface: rgba(15, 23, 42, 0.055);
     --bg-surface-hover: rgba(15, 23, 42, 0.095);
-    --bg-header: rgba(245, 245, 243, 0.82);
+    --bg-header: #f5f5f3;
     --bg-sheet: #ffffff;
     --border: rgba(15, 23, 42, 0.08);
     --border-strong: rgba(15, 23, 42, 0.15);
@@ -58,14 +58,14 @@
 html {
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
-  background: var(--bg);
+  background-color: var(--bg);
 }
 
 body {
   margin: 0;
   min-height: 100dvh;
   font-family: var(--font-sans);
-  background: var(--bg);
+  background-color: var(--bg);
   color: var(--text);
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
@@ -105,9 +105,9 @@ a:focus-visible {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--bg-header);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  width: 100%;
+  min-height: calc(64px + var(--safe-top));
+  background-color: var(--bg-header);
   border-bottom: 1px solid var(--border);
   padding-top: var(--safe-top);
 }
