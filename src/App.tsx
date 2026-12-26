@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { MapPin, Navigation, RefreshCw, UserPlus, X } from 'lucide-react';
+import { Loader2, LogIn, MapPin, Navigation, RefreshCw, UserPlus, X } from 'lucide-react';
 import type {
   CoarseLocation,
   FriendGroup,
@@ -32,6 +32,7 @@ import { FriendCard } from './components/FriendCard';
 import { LocationSheet } from './components/LocationSheet';
 import { GroupSheet } from './components/GroupSheet';
 import { ProfileSheet } from './components/ProfileSheet';
+import { SignInPrompt } from './components/SignInPrompt';
 
 const UNIT_STORAGE_KEY = 'weather_friends_unit_v1';
 const SORT_STORAGE_KEY = 'weather_friends_sort_v1';
@@ -140,6 +141,7 @@ export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profileLoadedForUid, setProfileLoadedForUid] = useState('');
   const [liveGroupState, setLiveGroupState] = useState<{
     groupId: string;
     group: FriendGroup | null;
@@ -150,7 +152,8 @@ export function App() {
   }>({ groupId: '', members: [] });
   const [showSampleWithLive, setShowSampleWithLive] = useState(false);
 
-  // Preview state (used when Firebase is unconfigured or user hasn't signed in yet)
+  // Preview state (used automatically when Firebase is unconfigured, or on explicit preview opt-in)
+  const [previewOverride, setPreviewOverride] = useState(false);
   const [demoMembers, setDemoMembers] = useState<FriendMember[]>(loadInitialDemoMembers);
 
   // Weather snapshots keyed by rounded coordinate cell ("37.8,-122.4")
@@ -163,9 +166,10 @@ export function App() {
 
   // Sheets, prompts, and subtle feedback
   const [pendingJoinCode, setPendingJoinCode] = useState<string>(readInviteCodeFromUrl);
+  const handledUrlJoinRef = useRef(false);
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
   const [groupSheetOpen, setGroupSheetOpen] = useState<boolean>(() =>
-    Boolean(readInviteCodeFromUrl()),
+    Boolean(readInviteCodeFromUrl() && !isFirebaseConfigured),
   );
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
   const [syncPromptDismissed, setSyncPromptDismissed] = useState<boolean>(() => {
@@ -221,21 +225,31 @@ export function App() {
   useEffect(() => {
     if (!auth) return;
 
+    let cancelled = false;
+    let currentAuthUid = '';
     let profileUnsub: (() => void) | null = null;
 
     const authUnsub = onAuthStateChanged(auth, async (nextUser) => {
       profileUnsub?.();
       profileUnsub = null;
+      currentAuthUid = nextUser?.uid ?? '';
       setUser(nextUser);
 
       if (!nextUser) {
         setProfile(null);
+        setProfileLoadedForUid('');
+        setPreviewOverride(false);
+        setLiveGroupState({ groupId: '', group: null });
+        setLiveMembersState({ groupId: '', members: [] });
         setAuthReady(true);
         return;
       }
 
+      setPreviewOverride(false);
+
       try {
         const ensured = await ensureUserProfile(nextUser, loadSavedUnit());
+        if (cancelled || currentAuthUid !== nextUser.uid) return;
         setProfile(ensured);
         setUnit(ensured.tempUnit);
         profileUnsub = subscribeToUserProfile(
@@ -250,13 +264,19 @@ export function App() {
           },
         );
       } catch {
-        notify('Signed in, but could not load profile.');
+        if (!cancelled && currentAuthUid === nextUser.uid) {
+          notify('Signed in, but could not load profile.');
+        }
       } finally {
-        setAuthReady(true);
+        if (!cancelled && currentAuthUid === nextUser.uid) {
+          setProfileLoadedForUid(nextUser.uid);
+          setAuthReady(true);
+        }
       }
     });
 
     return () => {
+      cancelled = true;
       profileUnsub?.();
       authUnsub();
     };
@@ -293,19 +313,35 @@ export function App() {
     [activeGroupId, liveMembersState],
   );
 
+  const isAuthChecking = isFirebaseConfigured && !authReady;
   const isLiveSignedIn = Boolean(isFirebaseConfigured && user);
-  const isPreviewMode = !isLiveSignedIn;
+  const isProfileLoading = Boolean(isLiveSignedIn && profileLoadedForUid !== user?.uid);
+  const isGroupLoading = Boolean(
+    isLiveSignedIn && !isProfileLoading && activeGroupId && liveGroupState.groupId !== activeGroupId,
+  );
+  const isSessionLoading = isAuthChecking || isProfileLoading || isGroupLoading;
+  const showSignInGate = Boolean(isFirebaseConfigured && authReady && !user && !previewOverride);
+  const isPreviewMode = Boolean(!isLiveSignedIn && (!isFirebaseConfigured || previewOverride));
+
+  // If the user opened an invite link (?join=CODE), open the group sheet once signed in.
+  useEffect(() => {
+    if (isLiveSignedIn && !isProfileLoading && pendingJoinCode && !handledUrlJoinRef.current) {
+      handledUrlJoinRef.current = true;
+      setGroupSheetOpen(true);
+    }
+  }, [isLiveSignedIn, isProfileLoading, pendingJoinCode]);
 
   const activeGroup = isPreviewMode ? DEMO_GROUP : liveGroup;
 
   const displayedMembers = useMemo<FriendMember[]>(() => {
+    if (isSessionLoading || showSignInGate) return [];
     if (isPreviewMode) return demoMembers;
     if (showSampleWithLive && liveMembers.length <= 1) {
       const sampleFriends = createDemoMembers().filter((m) => m.uid !== DEMO_SELF_UID);
       return [...liveMembers, ...sampleFriends];
     }
     return liveMembers;
-  }, [isPreviewMode, demoMembers, liveMembers, showSampleWithLive]);
+  }, [isSessionLoading, showSignInGate, isPreviewMode, demoMembers, liveMembers, showSampleWithLive]);
 
   const selfUid = isPreviewMode ? DEMO_SELF_UID : user?.uid || '';
   const selfMember = useMemo(
@@ -520,9 +556,20 @@ export function App() {
   const handleSignIn = async () => {
     const outcome = await signInWithGoogle();
     if (outcome.user) {
+      setPreviewOverride(false);
       notify(`Signed in as ${outcome.user.displayName || 'Friend'}`);
     }
     return outcome;
+  };
+
+  const handleHeaderSignIn = async () => {
+    const outcome = await handleSignIn();
+    if (outcome.needsStandaloneBrowser || outcome.errorMessage) {
+      setGroupSheetOpen(true);
+      if (outcome.errorMessage) {
+        notify(outcome.errorMessage);
+      }
+    }
   };
 
   const handleCreateGroup = async (groupName: string) => {
@@ -553,12 +600,14 @@ export function App() {
     setInstallPrompt(null);
   };
 
+  const showJoinPromptCard = Boolean(!isSessionLoading && isLiveSignedIn && !activeGroup);
+  const showBoard = !isSessionLoading && !showSignInGate && !showJoinPromptCard;
   const needsCityPrompt =
+    showBoard &&
     !syncPromptDismissed &&
     ((isLiveSignedIn && Boolean(activeGroup) && selfMember?.locationSource === 'unset') ||
       (isPreviewMode && selfMember?.locationSource !== 'gps'));
 
-  const showJoinPromptCard = isLiveSignedIn && authReady && !activeGroup;
   const anyMissingWeather = displayedMembers.some(
     (m) =>
       m.locationSource !== 'unset' &&
@@ -566,28 +615,45 @@ export function App() {
       !weatherByCell[cellKeyFor(m.lat, m.lon)],
   );
 
+  const headerTitle = showBoard && activeGroup ? activeGroup.name : 'Weather Friends';
+  const headerSubtitle = isSessionLoading
+    ? 'Syncing…'
+    : showSignInGate
+      ? 'Sign in to sync'
+      : isPreviewMode
+        ? `Preview · ${displayedMembers.length} friends`
+        : activeGroup
+          ? `${liveMembers.length} ${liveMembers.length === 1 ? 'friend' : 'friends'}`
+          : 'No group yet';
+
   return (
     <div className="app-shell">
       <header className="app-header">
         <div className="header-inner">
           <div className="brand">
-            <h1 className="brand-title">{activeGroup ? activeGroup.name : 'Weather Friends'}</h1>
+            <h1 className="brand-title">{headerTitle}</h1>
             <div className="brand-subtitle">
               <span
-                className={`brand-dot ${isPreviewMode ? 'preview' : ''}`}
+                className={`brand-dot ${isPreviewMode || showSignInGate || isSessionLoading ? 'preview' : ''}`}
                 aria-hidden="true"
               />
-              <span>
-                {isPreviewMode
-                  ? `Preview · ${displayedMembers.length} friends`
-                  : activeGroup
-                    ? `${liveMembers.length} ${liveMembers.length === 1 ? 'friend' : 'friends'}`
-                    : 'No group yet'}
-              </span>
+              <span>{headerSubtitle}</span>
             </div>
           </div>
 
           <div className="header-actions">
+            {isFirebaseConfigured && isPreviewMode && (
+              <button
+                type="button"
+                id="btn-header-signin"
+                className="pill-btn primary"
+                onClick={() => void handleHeaderSignIn()}
+              >
+                <LogIn size={13} />
+                <span>Sign in</span>
+              </button>
+            )}
+
             <div className="unit-toggle" role="group" aria-label="Temperature unit">
               <button
                 type="button"
@@ -609,33 +675,37 @@ export function App() {
               </button>
             </div>
 
-            <button
-              type="button"
-              id="btn-open-group"
-              className="icon-btn"
-              onClick={() => setGroupSheetOpen(true)}
-              aria-label="Invite friends or switch group"
-              title="Invite friends"
-            >
-              <UserPlus size={16} />
-            </button>
+            {!showSignInGate && !isSessionLoading && (
+              <>
+                <button
+                  type="button"
+                  id="btn-open-group"
+                  className="icon-btn"
+                  onClick={() => setGroupSheetOpen(true)}
+                  aria-label="Invite friends or switch group"
+                  title="Invite friends"
+                >
+                  <UserPlus size={16} />
+                </button>
 
-            <button
-              type="button"
-              id="btn-open-profile"
-              className="avatar-btn"
-              onClick={() => setProfileSheetOpen(true)}
-              aria-label="Your profile and settings"
-              title="Profile"
-            >
-              {selfMember?.avatarEmoji || profile?.avatarEmoji || '☀️'}
-            </button>
+                <button
+                  type="button"
+                  id="btn-open-profile"
+                  className="avatar-btn"
+                  onClick={() => setProfileSheetOpen(true)}
+                  aria-label="Your profile and settings"
+                  title="Profile"
+                >
+                  {selfMember?.avatarEmoji || profile?.avatarEmoji || '☀️'}
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
 
       <main className="main-content">
-        {needsCityPrompt && !showJoinPromptCard && (
+        {needsCityPrompt && (
           <section className="sync-banner" aria-label="Sync your city">
             <div className="sync-banner-copy">
               <span className="sync-banner-title">Share your current city?</span>
@@ -671,7 +741,18 @@ export function App() {
           </section>
         )}
 
-        {showJoinPromptCard ? (
+        {isSessionLoading ? (
+          <div className="session-loading" role="status" aria-live="polite">
+            <Loader2 size={16} className="spin" aria-hidden="true" />
+            <span>Loading your circle…</span>
+          </div>
+        ) : showSignInGate ? (
+          <SignInPrompt
+            pendingJoinCode={pendingJoinCode}
+            onSignIn={handleSignIn}
+            onExplorePreview={() => setPreviewOverride(true)}
+          />
+        ) : showJoinPromptCard ? (
           <section className="empty-state">
             <h2>Start or join your friend group</h2>
             <p>
@@ -769,7 +850,7 @@ export function App() {
         )}
       </main>
 
-      {!showJoinPromptCard && (
+      {showBoard && (
         <div className="floating-dock">
           <button
             type="button"
