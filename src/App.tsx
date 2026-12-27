@@ -66,6 +66,7 @@ import {
   getAllCachedWeatherSnapshots,
   WEATHER_CACHE_TTL_MS,
 } from './lib/weather';
+import { installViewportGuard } from './lib/viewportGuard';
 import { FriendCard } from './components/FriendCard';
 import { GroupsDrawer, type GroupsDrawerInitialView } from './components/GroupsDrawer';
 import { GroupSheet } from './components/GroupSheet';
@@ -368,6 +369,9 @@ export function App() {
       window.removeEventListener('online', handleOnline);
     };
   }, [triggerOpenSync]);
+
+  // Recover cleanly from iOS WebKit horizontal viewport drift after keyboard blur or orientation change
+  useEffect(() => installViewportGuard(), []);
 
   // Keep local clocks fresh every 30s and auto-refresh weather if left open past cache TTL
   useEffect(() => {

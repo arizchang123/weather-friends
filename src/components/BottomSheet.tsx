@@ -10,6 +10,7 @@ import {
   shouldDismissSheet,
   type DragSample,
 } from '../lib/sheetDrag';
+import { dismissActiveInput, scheduleViewportRecovery } from '../lib/viewportGuard';
 
 interface BottomSheetProps {
   open: boolean;
@@ -83,11 +84,7 @@ export function BottomSheet({ open, title, onClose, children }: BottomSheetProps
   }, []);
 
   const blurPanelActiveElement = useCallback(() => {
-    const panel = panelRef.current;
-    const active = document.activeElement;
-    if (panel && active instanceof HTMLElement && panel.contains(active)) {
-      active.blur();
-    }
+    dismissActiveInput(panelRef.current);
   }, []);
 
   const applyDragVisuals = useCallback((offsetY: number, panelHeight: number) => {
@@ -139,12 +136,14 @@ export function BottomSheet({ open, title, onClose, children }: BottomSheetProps
       closingRef.current = true;
       activeDragRef.current = null;
       clearTimers();
+      blurPanelActiveElement();
 
       const panel = panelRef.current;
       const backdrop = backdropRef.current;
       const reduced = prefersReducedMotion();
 
       if (!panel || !backdrop || reduced || !isBottomSheetViewport()) {
+        scheduleViewportRecovery();
         onCloseRef.current();
         return;
       }
@@ -178,10 +177,11 @@ export function BottomSheet({ open, title, onClose, children }: BottomSheetProps
 
       closeTimerRef.current = window.setTimeout(() => {
         closeTimerRef.current = null;
+        scheduleViewportRecovery();
         onCloseRef.current();
       }, durationMs);
     },
-    [applyDragVisuals, clearTimers],
+    [applyDragVisuals, blurPanelActiveElement, clearTimers],
   );
 
   const startDrag = useCallback(
@@ -302,8 +302,10 @@ export function BottomSheet({ open, title, onClose, children }: BottomSheetProps
       window.removeEventListener('keydown', handleKey);
       clearTimers();
       activeDragRef.current = null;
+      blurPanelActiveElement();
+      scheduleViewportRecovery();
     };
-  }, [open, animateClose, clearTimers]);
+  }, [open, animateClose, blurPanelActiveElement, clearTimers]);
 
   // Native touch pull-to-dismiss when dragging downward from the top of the sheet body,
   // plus preventing iOS Safari background/rubber-band scroll while dragging the header or backdrop.

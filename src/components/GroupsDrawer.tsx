@@ -7,6 +7,7 @@ import {
   MAX_GROUPS_PER_USER,
   normalizeInviteCode,
 } from '../lib/groupStore';
+import { dismissActiveInput } from '../lib/viewportGuard';
 import { BottomSheet } from './BottomSheet';
 
 export type GroupsDrawerInitialView = 'list' | 'join' | 'create';
@@ -87,6 +88,7 @@ function GroupsDrawerBody({
       setError('Enter a 6-character invite code.');
       return;
     }
+    dismissActiveInput();
     setBusy(true);
     setError(null);
     try {
@@ -102,6 +104,7 @@ function GroupsDrawerBody({
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    dismissActiveInput();
     setBusy(true);
     setError(null);
     try {

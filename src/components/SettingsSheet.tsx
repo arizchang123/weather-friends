@@ -19,6 +19,7 @@ import {
 } from '../lib/feedback';
 import { getStandaloneUrl, isFirebaseConfigured } from '../lib/firebase';
 import { PILL_SPRING } from '../lib/motion';
+import { dismissActiveInput } from '../lib/viewportGuard';
 import { BottomSheet } from './BottomSheet';
 
 type SettingsView = 'main' | 'feedback';
@@ -95,6 +96,7 @@ function SettingsSheetBody({
 
   const sendCurrentFeedback = async () => {
     if (!message.trim() || busy) return;
+    dismissActiveInput();
     setBusy(true);
     setError(null);
     try {
