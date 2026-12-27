@@ -1157,32 +1157,30 @@ export function App() {
               </LayoutGroup>
             </div>
 
-            <LayoutGroup id="weather-cards">
-              <section className="cards-grid" aria-label="Friends weather overview">
-                {sortedCityGroups.map((group) => {
-                  const weather = resolveGroupWeather(group, weatherByCell);
-                  return (
-                    <m.div
-                      key={group.id}
-                      layout="position"
-                      transition={CARD_LAYOUT_SPRING}
-                      className="friend-card-slot"
-                    >
-                      <FriendCard
-                        group={group}
-                        weather={weather}
-                        unit={unit}
-                        selfUid={selfUid}
-                        isLoading={weatherLoading || (!weatherStats && anyMissingWeather)}
-                        isSyncingSelf={quickLocating}
-                        now={now}
-                        onSetSelfCity={() => void handleQuickGpsSync()}
-                      />
-                    </m.div>
-                  );
-                })}
-              </section>
-            </LayoutGroup>
+            <section className="cards-grid" aria-label="Friends weather overview">
+              {sortedCityGroups.map((group) => {
+                const weather = resolveGroupWeather(group, weatherByCell);
+                return (
+                  <m.div
+                    key={group.id}
+                    layout="position"
+                    transition={CARD_LAYOUT_SPRING}
+                    className="friend-card-slot"
+                  >
+                    <FriendCard
+                      group={group}
+                      weather={weather}
+                      unit={unit}
+                      selfUid={selfUid}
+                      isLoading={weatherLoading || (!weatherStats && anyMissingWeather)}
+                      isSyncingSelf={quickLocating}
+                      now={now}
+                      onSetSelfCity={() => void handleQuickGpsSync()}
+                    />
+                  </m.div>
+                );
+              })}
+            </section>
 
             <footer className="board-footnote">
               <span>Tap any card for details</span>

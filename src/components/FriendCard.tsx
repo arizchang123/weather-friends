@@ -1,15 +1,7 @@
 import { useState } from 'react';
 import { MapPin } from 'lucide-react';
-import { AnimatePresence } from 'motion/react';
-import * as m from 'motion/react-m';
 import type { FriendMember, TempUnit, WeatherSnapshot } from '../types';
 import { formatGroupPeopleSummary, type CityWeatherGroup } from '../lib/cityCards';
-import {
-  DETAILS_COLLAPSE_TRANSITION,
-  DETAILS_EXPAND_TRANSITION,
-  DETAILS_INNER_COLLAPSE_TRANSITION,
-  DETAILS_INNER_EXPAND_TRANSITION,
-} from '../lib/motion';
 import { formatLocalTime, formatRelativeTime, formatSunTime } from '../lib/time';
 import { convertTemp, describeWeatherCode } from '../lib/weather';
 import { WeatherGlyph } from './WeatherGlyph';
@@ -35,6 +27,7 @@ function MemberAvatar({ member, variant }: MemberAvatarProps) {
           src={member.photoURL}
           alt=""
           referrerPolicy="no-referrer"
+          loading={variant === 'roster' ? 'lazy' : undefined}
           onError={() => setFailedSrc(member.photoURL ?? null)}
         />
       ) : (
@@ -188,21 +181,14 @@ export function FriendCard({
         </div>
       </div>
 
-      <AnimatePresence initial={false}>
-        {isExpanded && hasLocation && weather && (
-          <m.div
-            key="weather-details"
-            className="card-details-motion"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1, transition: DETAILS_EXPAND_TRANSITION }}
-            exit={{ height: 0, opacity: 0, transition: DETAILS_COLLAPSE_TRANSITION }}
-          >
-            <m.div
-              className="card-details-pad"
-              initial={{ y: -6 }}
-              animate={{ y: 0, transition: DETAILS_INNER_EXPAND_TRANSITION }}
-              exit={{ y: -4, transition: DETAILS_INNER_COLLAPSE_TRANSITION }}
-            >
+      {hasLocation && weather && (
+        <div
+          className="card-details-motion"
+          data-expanded={isExpanded ? 'true' : 'false'}
+          aria-hidden={!isExpanded}
+        >
+          <div className="card-details-clip">
+            <div className="card-details-pad">
               <div className="card-details">
                 <div className="card-metrics">
                   <div className="detail-item">
@@ -260,24 +246,19 @@ export function FriendCard({
                   </div>
                 </div>
               </div>
-            </m.div>
-          </m.div>
-        )}
+            </div>
+          </div>
+        </div>
+      )}
 
-        {isExpanded && !hasLocation && !isSelfUnset && (
-          <m.div
-            key="unset-details"
-            className="card-details-motion"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1, transition: DETAILS_EXPAND_TRANSITION }}
-            exit={{ height: 0, opacity: 0, transition: DETAILS_COLLAPSE_TRANSITION }}
-          >
-            <m.div
-              className="card-details-pad"
-              initial={{ y: -6 }}
-              animate={{ y: 0, transition: DETAILS_INNER_EXPAND_TRANSITION }}
-              exit={{ y: -4, transition: DETAILS_INNER_COLLAPSE_TRANSITION }}
-            >
+      {!hasLocation && !isSelfUnset && members.length > 1 && (
+        <div
+          className="card-details-motion"
+          data-expanded={isExpanded ? 'true' : 'false'}
+          aria-hidden={!isExpanded}
+        >
+          <div className="card-details-clip">
+            <div className="card-details-pad">
               <div className="card-details">
                 <div className="card-roster card-roster-standalone">
                   <span className="detail-label">Waiting for location · {members.length}</span>
@@ -294,10 +275,10 @@ export function FriendCard({
                   </div>
                 </div>
               </div>
-            </m.div>
-          </m.div>
-        )}
-      </AnimatePresence>
+            </div>
+          </div>
+        </div>
+      )}
     </button>
   );
 }

@@ -366,6 +366,7 @@ a:focus-visible {
 
 /* Atmospheric Weather Card */
 .friend-card {
+  display: block;
   position: relative;
   width: 100%;
   text-align: left;
@@ -380,8 +381,10 @@ a:focus-visible {
   isolation: isolate;
 }
 
-.friend-card:hover {
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .friend-card:hover {
+    transform: translateY(-1px);
+  }
 }
 
 .friend-card:active {
@@ -647,11 +650,41 @@ a:focus-visible {
 
 /* Expanded inline advanced details drawer */
 .card-details-motion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.22s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.18s ease-out,
+    visibility 0s linear 0.22s;
+}
+
+.card-details-motion[data-expanded='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 0.3s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.22s ease-out 0.04s,
+    visibility 0s linear 0s;
+}
+
+.card-details-clip {
+  min-height: 0;
   overflow: hidden;
+  contain: layout;
 }
 
 .card-details-pad {
   padding-top: 12px;
+  transform: translateY(-4px);
+  transition: transform 0.18s ease-out;
+}
+
+.card-details-motion[data-expanded='true'] .card-details-pad {
+  transform: translateY(0);
+  transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1) 0.03s;
 }
 
 .card-details {

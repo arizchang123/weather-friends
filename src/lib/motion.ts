@@ -22,29 +22,6 @@ export const CARD_LAYOUT_SPRING: Transition = {
   mass: 0.95,
 };
 
-/** Expandable card drawer height & opacity choreography. */
-export const DETAILS_EXPAND_TRANSITION: Transition = {
-  height: { duration: 0.3, ease: IOS_EASE },
-  opacity: { duration: 0.22, ease: 'easeOut', delay: 0.04 },
-};
-
-export const DETAILS_COLLAPSE_TRANSITION: Transition = {
-  height: { duration: 0.24, ease: IOS_EASE },
-  opacity: { duration: 0.14, ease: 'easeIn' },
-};
-
-/** Inner drawer content subtle vertical settle. */
-export const DETAILS_INNER_EXPAND_TRANSITION: Transition = {
-  duration: 0.26,
-  ease: IOS_EASE,
-  delay: 0.03,
-};
-
-export const DETAILS_INNER_COLLAPSE_TRANSITION: Transition = {
-  duration: 0.14,
-  ease: 'easeIn',
-};
-
 /** Dismissible banner height/opacity collapse. */
 export const BANNER_TRANSITION: Transition = {
   height: { duration: 0.24, ease: IOS_EASE },
