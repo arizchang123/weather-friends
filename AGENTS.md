@@ -34,7 +34,6 @@ weather-friends/
 │   │   ├── BottomSheet.tsx         # Accessible reusable modal sheet (backdrop click + Escape key close)
 │   │   ├── FriendCard.tsx          # Weather-reactive friend card with expandable details drawer
 │   │   ├── GroupSheet.tsx          # Invite code display/share, join/create group tabs, solo sample toggle, leave group
-│   │   ├── LocationSheet.tsx       # Minimal foreground GPS check-in sheet
 │   │   ├── SettingsSheet.tsx       # Minimal settings sheet with sign-out action
 │   │   ├── SignInPrompt.tsx        # Landing Google Sign-In gate when Firebase is configured (+ preview escape hatch)
 │   │   └── WeatherGlyph.tsx        # Maps WeatherIconKey to lucide-react weather icons
@@ -73,7 +72,7 @@ There is no client-side router or global state library; `src/App.tsx` owns sessi
 2. **Sign-in gate (`showSignInGate`):** Shown when `isFirebaseConfigured` is true and the user is signed out (unless `previewOverride` is enabled). Preserves `?join=CODE` / `?code=CODE` URL parameters.
 3. **Group sync error (`showGroupErrorCard`):** Shown if group listeners fail after automatic backoff retries (`[400ms, 1200ms]`), offering retry or group options.
 4. **Group onboarding (`showJoinPromptCard`):** Signed-in user with `profile.groupId === ''`; opens `GroupSheet` to join via invite code or create a group.
-5. **Weather board (`showBoard`):** Main sorted grid of `FriendCard`s, floating check-in dock pill, and bottom sheets.
+5. **Weather board (`showBoard`):** Main sorted grid of `FriendCard`s and bottom sheets.
 
 **Dual runtime modes:**
 - **Preview mode (`isPreviewMode`):** Active automatically when `VITE_FIREBASE_*` vars are unset, or via `"Explore live preview"` from `SignInPrompt`. Uses `DEMO_GROUP` and `createDemoMembers()` with real live Open-Meteo weather; edits to `"You"` persist in `localStorage`.

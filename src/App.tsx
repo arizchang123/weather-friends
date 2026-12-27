@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Loader2, LogIn, MapPin, Navigation, RefreshCw, Settings, UserPlus, X } from 'lucide-react';
+import { Loader2, LogIn, Navigation, RefreshCw, Settings, UserPlus, X } from 'lucide-react';
 import type {
   CoarseLocation,
   FriendGroup,
@@ -38,7 +38,6 @@ import {
   WEATHER_CACHE_TTL_MS,
 } from './lib/weather';
 import { FriendCard } from './components/FriendCard';
-import { LocationSheet } from './components/LocationSheet';
 import { GroupSheet } from './components/GroupSheet';
 import { SettingsSheet } from './components/SettingsSheet';
 import { SignInPrompt } from './components/SignInPrompt';
@@ -194,7 +193,6 @@ export function App() {
   // Sheets, prompts, and subtle feedback
   const [pendingJoinCode, setPendingJoinCode] = useState<string>(readInviteCodeFromUrl);
   const [dismissedUrlJoin, setDismissedUrlJoin] = useState(false);
-  const [locationSheetOpen, setLocationSheetOpen] = useState(false);
   const [groupSheetOpen, setGroupSheetOpen] = useState<boolean>(() =>
     Boolean(readInviteCodeFromUrl() && !isFirebaseConfigured),
   );
@@ -606,7 +604,7 @@ export function App() {
   const applySelfLocation = useCallback(
     async (
       location: CoarseLocation,
-      options?: { silent?: boolean; toastLabel?: string },
+      options?: { silent?: boolean },
     ) => {
       if (isPreviewMode) {
         const updatedAtMs = Date.now();
@@ -637,7 +635,7 @@ export function App() {
           // ignore
         }
         if (!options?.silent) {
-          notify(options?.toastLabel ?? `Checked in to ${location.city}`);
+          notify(`Synced to ${location.city}`);
         }
         return;
       }
@@ -653,7 +651,7 @@ export function App() {
       await updateMemberLocation(activeGroupId, user.uid, location, 'gps');
       setSyncPromptDismissed(true);
       if (!options?.silent) {
-        notify(options?.toastLabel ?? `Checked in to ${location.city}`);
+        notify(`Synced to ${location.city}`);
       }
     },
     [isPreviewMode, notify, activeGroupId, user],
@@ -714,10 +712,7 @@ export function App() {
         const timestampStale = Date.now() - latestSelf.updatedAtMs >= SAME_CITY_TOUCH_MS;
 
         if (locationChanged || timestampStale) {
-          await applySelfLocation(coarse, {
-            silent: !locationChanged,
-            toastLabel: `Synced to ${coarse.city}`,
-          });
+          await applySelfLocation(coarse, { silent: !locationChanged });
         }
       } catch (err) {
         if (cancelled) return;
@@ -789,13 +784,13 @@ export function App() {
   };
 
   const handleQuickGpsSync = async () => {
+    if (quickLocating) return;
     setQuickLocating(true);
     try {
       const coarse = await requestForegroundCity();
       await handleSelectLocation(coarse);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Could not sync your current city');
-      setLocationSheetOpen(true);
     } finally {
       setQuickLocating(false);
     }
@@ -1039,28 +1034,16 @@ export function App() {
               <span className="sync-banner-sub">Rounded to ~11 km · never tracks in background</span>
             </div>
             <div className="sync-banner-actions">
-              {liveGeoFallbackPrompt ? (
-                <button
-                  type="button"
-                  id="btn-banner-checkin"
-                  className="pill-btn primary"
-                  onClick={() => setLocationSheetOpen(true)}
-                >
-                  <Navigation size={13} />
-                  <span>Check in</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  id="btn-banner-sync"
-                  className="pill-btn primary"
-                  onClick={handleQuickGpsSync}
-                  disabled={quickLocating}
-                >
-                  <Navigation size={13} />
-                  <span>{quickLocating ? 'Locating…' : 'Sync'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                id="btn-banner-sync"
+                className="pill-btn primary"
+                onClick={handleQuickGpsSync}
+                disabled={quickLocating}
+              >
+                <Navigation size={13} />
+                <span>{quickLocating ? 'Locating…' : 'Sync'}</span>
+              </button>
               <button
                 type="button"
                 className="pill-btn ghost"
@@ -1174,8 +1157,9 @@ export function App() {
                     unit={unit}
                     selfUid={selfUid}
                     isLoading={weatherLoading || (!weatherStats && anyMissingWeather)}
+                    isSyncingSelf={quickLocating}
                     now={now}
-                    onSetSelfCity={() => setLocationSheetOpen(true)}
+                    onSetSelfCity={() => void handleQuickGpsSync()}
                   />
                 );
               })}
@@ -1219,36 +1203,11 @@ export function App() {
         )}
       </main>
 
-      {showBoard && (
-        <div className="floating-dock">
-          <button
-            type="button"
-            id="btn-floating-checkin"
-            className="dock-pill"
-            onClick={() => setLocationSheetOpen(true)}
-          >
-            <MapPin size={16} />
-            <span className="dock-pill-city">
-              {selfMember?.locationSource !== 'unset' && selfMember?.city
-                ? selfMember.city
-                : 'Set your city'}
-            </span>
-          </button>
-        </div>
-      )}
-
       {toast && (
         <div className="toast" role="status" aria-live="polite">
           {toast}
         </div>
       )}
-
-      <LocationSheet
-        open={locationSheetOpen}
-        currentCity={selfMember?.locationSource !== 'unset' ? selfMember?.city || '' : ''}
-        onClose={() => setLocationSheetOpen(false)}
-        onSelectLocation={handleSelectLocation}
-      />
 
       <GroupSheet
         open={isGroupSheetOpen}

@@ -20,7 +20,6 @@
   --accent-ink: #0a0d12;
   --danger: #f87171;
   --shadow-card: 0 8px 24px -10px rgba(0, 0, 0, 0.55);
-  --shadow-pill: 0 12px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.12);
   --radius-card: 22px;
   --radius-pill: 999px;
   --radius-sheet: 24px;
@@ -45,7 +44,6 @@
     --accent-ink: #ffffff;
     --danger: #dc2626;
     --shadow-card: 0 10px 26px -12px rgba(15, 23, 42, 0.28);
-    --shadow-pill: 0 12px 28px -8px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 23, 42, 0.08);
   }
 }
 
@@ -98,7 +96,7 @@ a:focus-visible {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding-bottom: calc(94px + var(--safe-bottom));
+  padding-bottom: calc(24px + var(--safe-bottom));
 }
 
 .app-header {
@@ -837,58 +835,11 @@ a:focus-visible {
   color: var(--text);
 }
 
-/* Floating Bottom Check-in Pill (Mobile-first thumb target) */
-.floating-dock {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: calc(16px + var(--safe-bottom));
-  z-index: 25;
-  display: flex;
-  justify-content: center;
-  padding: 0 16px;
-  pointer-events: none;
-}
-
-.dock-pill {
-  pointer-events: auto;
-  height: 48px;
-  padding: 0 20px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--accent-ink);
-  box-shadow: var(--shadow-pill);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  max-width: calc(100vw - 32px);
-  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
-}
-
-.dock-pill:hover {
-  opacity: 0.94;
-  transform: translateY(-1px);
-}
-
-.dock-pill:active {
-  transform: scale(0.97);
-}
-
-.dock-pill-city {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 190px;
-}
-
 /* Toast notification */
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(76px + var(--safe-bottom));
+  bottom: calc(20px + var(--safe-bottom));
   transform: translateX(-50%);
   z-index: 40;
   padding: 9px 15px;

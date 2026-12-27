@@ -42,6 +42,7 @@ interface FriendCardProps {
   unit: TempUnit;
   selfUid: string;
   isLoading: boolean;
+  isSyncingSelf?: boolean;
   now: Date;
   onSetSelfCity?: () => void;
 }
@@ -52,6 +53,7 @@ export function FriendCard({
   unit,
   selfUid,
   isLoading,
+  isSyncingSelf = false,
   now,
   onSetSelfCity,
 }: FriendCardProps) {
@@ -78,14 +80,16 @@ export function FriendCard({
   const cardTitle = hasLocation
     ? group.shortCity
     : isSelfUnset
-      ? 'Set your city'
+      ? 'Sync your city'
       : 'City not set';
 
   const cardSubtitle = hasLocation
     ? localTime || (isLoading ? 'Loading weather…' : group.city)
     : isSelfUnset
-      ? 'Tap to set your city'
-      : 'Waiting for check-in';
+      ? isSyncingSelf
+        ? 'Finding your city…'
+        : 'Tap to sync your city'
+      : 'Waiting for location';
 
   const tempRangePct = weather
     ? Math.max(
@@ -99,7 +103,9 @@ export function FriendCard({
 
   const handleClick = () => {
     if (isSelfUnset && onSetSelfCity) {
-      onSetSelfCity();
+      if (!isSyncingSelf) {
+        onSetSelfCity();
+      }
       return;
     }
     if (canExpand) {
@@ -166,7 +172,9 @@ export function FriendCard({
           ) : (
             <>
               <MapPin size={13} aria-hidden="true" />
-              <span className="card-condition-muted">{isSelfUnset ? 'Check in' : 'Unset'}</span>
+              <span className="card-condition-muted">
+                {isSelfUnset ? (isSyncingSelf ? 'Syncing…' : 'Sync') : 'Unset'}
+              </span>
             </>
           )}
         </div>
@@ -206,7 +214,7 @@ export function FriendCard({
           <div className="card-roster">
             <span className="detail-label">
               {members.length === 1
-                ? 'Last check-in'
+                ? 'Last updated'
                 : `In ${group.shortCity} · ${members.length}`}
             </span>
             <div className="card-roster-list">
@@ -235,7 +243,7 @@ export function FriendCard({
       {isExpanded && !hasLocation && !isSelfUnset && (
         <div className="card-details">
           <div className="card-roster card-roster-standalone">
-            <span className="detail-label">Waiting for check-in · {members.length}</span>
+            <span className="detail-label">Waiting for location · {members.length}</span>
             <div className="card-roster-list">
               {members.map((member) => (
                 <div key={member.uid} className="card-roster-row">
