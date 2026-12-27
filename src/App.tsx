@@ -961,66 +961,43 @@ export function App() {
             </div>
           </div>
 
-          <div className="header-actions">
-            {isFirebaseConfigured && isPreviewMode && (
-              <button
-                type="button"
-                id="btn-header-signin"
-                className="pill-btn primary"
-                onClick={() => void handleHeaderSignIn()}
-              >
-                <LogIn size={13} />
-                <span>Sign in</span>
-              </button>
-            )}
+          {!showSignInGate && !isSessionLoading && (
+            <div className="header-actions">
+              {isFirebaseConfigured && isPreviewMode && (
+                <button
+                  type="button"
+                  id="btn-header-signin"
+                  className="pill-btn primary"
+                  onClick={() => void handleHeaderSignIn()}
+                >
+                  <LogIn size={13} />
+                  <span>Sign in</span>
+                </button>
+              )}
 
-            <div className="unit-toggle" role="group" aria-label="Temperature unit">
               <button
                 type="button"
-                id="btn-unit-f"
-                className={`unit-btn ${unit === 'F' ? 'active' : ''}`}
-                aria-pressed={unit === 'F'}
-                onClick={() => handleChangeUnit('F')}
+                id="btn-open-group"
+                className="icon-btn"
+                onClick={() => setGroupSheetOpen(true)}
+                aria-label="Invite friends or switch group"
+                title="Invite friends"
               >
-                °F
+                <UserPlus size={16} />
               </button>
+
               <button
                 type="button"
-                id="btn-unit-c"
-                className={`unit-btn ${unit === 'C' ? 'active' : ''}`}
-                aria-pressed={unit === 'C'}
-                onClick={() => handleChangeUnit('C')}
+                id="btn-open-settings"
+                className="icon-btn"
+                onClick={() => setSettingsSheetOpen(true)}
+                aria-label="Settings"
+                title="Settings"
               >
-                °C
+                <Settings size={16} />
               </button>
             </div>
-
-            {!showSignInGate && !isSessionLoading && (
-              <>
-                <button
-                  type="button"
-                  id="btn-open-group"
-                  className="icon-btn"
-                  onClick={() => setGroupSheetOpen(true)}
-                  aria-label="Invite friends or switch group"
-                  title="Invite friends"
-                >
-                  <UserPlus size={16} />
-                </button>
-
-                <button
-                  type="button"
-                  id="btn-open-settings"
-                  className="icon-btn"
-                  onClick={() => setSettingsSheetOpen(true)}
-                  aria-label="Settings"
-                  title="Settings"
-                >
-                  <Settings size={16} />
-                </button>
-              </>
-            )}
-          </div>
+          )}
         </div>
       </header>
 
@@ -1238,6 +1215,8 @@ export function App() {
       <SettingsSheet
         open={settingsSheetOpen}
         onClose={() => setSettingsSheetOpen(false)}
+        tempUnit={unit}
+        onChangeUnit={handleChangeUnit}
         isSignedIn={isLiveSignedIn}
         userEmail={user?.email}
         onSignOut={async () => {

@@ -34,7 +34,7 @@ weather-friends/
 │   │   ├── BottomSheet.tsx         # Accessible reusable modal sheet (backdrop click + Escape key close)
 │   │   ├── FriendCard.tsx          # Weather-reactive friend card with expandable details drawer
 │   │   ├── GroupSheet.tsx          # Invite code display/share, join/create group tabs, solo sample toggle, leave group
-│   │   ├── SettingsSheet.tsx       # Minimal settings sheet with sign-out action
+│   │   ├── SettingsSheet.tsx       # Minimal settings sheet with temperature unit toggle and sign-out action
 │   │   ├── SignInPrompt.tsx        # Landing Google Sign-In gate when Firebase is configured (+ preview escape hatch)
 │   │   └── WeatherGlyph.tsx        # Maps WeatherIconKey to lucide-react weather icons
 │   └── lib/
