@@ -376,7 +376,7 @@ a:focus-visible {
   width: 100%;
   text-align: left;
   border-radius: var(--radius-card);
-  padding: 16px 18px;
+  padding: 15px 17px;
   color: #ffffff;
   overflow: hidden;
   box-shadow:
@@ -481,138 +481,55 @@ a:focus-visible {
   background: linear-gradient(145deg, #222733 0%, #2e3545 100%);
 }
 
-.card-main {
+/* Option A: City-First Classic card anatomy */
+.card-top {
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
 }
 
-.card-left {
+.card-heading {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 2px;
 }
 
-.card-person {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-
-.card-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: rgba(15, 23, 42, 0.24);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(8px);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-  flex-shrink: 0;
-  overflow: hidden;
-}
-
-.card-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.card-name-group {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.card-name-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.card-name {
-  font-size: 15.5px;
+.card-city {
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.you-tag {
-  font-size: 10.5px;
-  font-weight: 500;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.2);
-  color: rgba(255, 255, 255, 0.96);
-  flex-shrink: 0;
-}
-
-.card-location {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 13px;
-  font-weight: 400;
-  color: rgba(255, 255, 255, 0.86);
-  line-height: 1.25;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .card-time {
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   color: rgba(255, 255, 255, 0.78);
-  flex-shrink: 0;
-}
-
-.card-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: rgba(255, 255, 255, 0.88);
+  line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.card-meta-sep {
-  opacity: 0.45;
-}
-
-.card-updated {
-  color: rgba(255, 255, 255, 0.68);
-  font-size: 11.5px;
-}
-
-.card-right {
+.card-temp-wrap {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: space-between;
+  align-items: flex-start;
+  justify-content: flex-end;
   flex-shrink: 0;
-  min-width: 78px;
 }
 
 .card-temp {
   font-size: 44px;
   font-weight: 300;
-  line-height: 0.96;
+  line-height: 0.92;
   letter-spacing: -0.045em;
   font-variant-numeric: tabular-nums;
-  margin-right: -4px;
+  margin-right: -3px;
 }
 
 .card-temp-skeleton {
@@ -633,24 +550,115 @@ a:focus-visible {
   }
 }
 
-.card-hl {
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.84);
+.card-bottom {
+  margin-top: 14px;
   display: flex;
-  gap: 7px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
-/* Expanded inline detail drawer */
+.card-people {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.card-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.card-avatar {
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.34);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  user-select: none;
+}
+
+.card-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.card-avatar-stack-item {
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+  box-shadow:
+    0 0 0 1.75px rgba(255, 255, 255, 0.28),
+    0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.card-avatar-stack .card-avatar-stack-item + .card-avatar-stack-item {
+  margin-left: -7px;
+}
+
+.card-avatar-overflow {
+  background: rgba(15, 23, 42, 0.56);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.card-avatar-roster {
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+.card-people-names {
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-condition {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.88);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.card-condition-muted {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.you-tag {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.2);
+  color: rgba(255, 255, 255, 0.96);
+  flex-shrink: 0;
+}
+
+/* Expanded inline advanced details drawer */
 .card-details {
-  margin-top: 13px;
-  padding-top: 11px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.16);
-  display: grid;
-  grid-template-columns: minmax(60px, auto) minmax(0, 1fr) auto;
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   animation: wf-fade-in 0.18s ease;
 }
 
@@ -665,28 +673,145 @@ a:focus-visible {
   }
 }
 
+.card-metrics {
+  display: grid;
+  grid-template-columns: minmax(104px, 1.15fr) minmax(60px, 0.85fr) minmax(94px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
 .detail-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 
+.detail-item-center {
+  text-align: center;
+  align-items: center;
+}
+
+.detail-item-end {
+  text-align: right;
+  align-items: flex-end;
+}
+
 .detail-label {
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: rgba(255, 255, 255, 0.62);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.64);
 }
 
 .detail-value {
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.3;
   font-variant-numeric: tabular-nums;
   color: rgba(255, 255, 255, 0.94);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.detail-range-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.3;
+}
+
+.detail-range-low {
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.detail-range-high {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.detail-range-track {
+  position: relative;
+  flex: 1;
+  min-width: 26px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.detail-range-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, rgba(168, 224, 255, 0.9) 0%, rgba(255, 232, 152, 0.95) 100%);
+}
+
+.detail-range-dot {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.28);
+  transform: translate(-50%, -50%);
+}
+
+/* Expanded people check-in roster */
+.card-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.card-roster-standalone {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.card-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.card-roster-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.card-roster-person {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.card-roster-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-roster-updated {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.68);
+  flex-shrink: 0;
 }
 
 /* Quiet status footer */

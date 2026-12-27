@@ -31,7 +31,7 @@ import {
   updateUserTempUnit,
 } from './lib/groupStore';
 import { createDemoMembers, DEMO_GROUP, DEMO_SELF_UID } from './lib/demoData';
-import { getLocalMinutesOfDay } from './lib/time';
+import { groupMembersByCity, resolveGroupWeather, sortCityGroups } from './lib/cityCards';
 import {
   fetchBatchedWeather,
   getAllCachedWeatherSnapshots,
@@ -748,43 +748,16 @@ export function App() {
     applySelfLocation,
   ]);
 
-  // Sorted cards
-  const sortedMembers = useMemo(() => {
-    const list = [...displayedMembers];
-    const getWeather = (m: FriendMember) =>
-      m.locationSource !== 'unset' && m.city
-        ? weatherByCell[cellKeyFor(m.lat, m.lon)]
-        : undefined;
+  // Grouped & sorted city cards
+  const sortedCityGroups = useMemo(() => {
+    const groups = groupMembersByCity(displayedMembers, selfUid, weatherByCell);
+    return sortCityGroups(groups, weatherByCell, sortMode, now);
+  }, [displayedMembers, selfUid, weatherByCell, sortMode, now]);
 
-    list.sort((a, b) => {
-      const aHas = a.locationSource !== 'unset' && Boolean(a.city);
-      const bHas = b.locationSource !== 'unset' && Boolean(b.city);
-      if (aHas !== bHas) return aHas ? -1 : 1;
-
-      const wa = getWeather(a);
-      const wb = getWeather(b);
-
-      if (sortMode === 'warmest') {
-        const ta = wa?.tempC ?? -999;
-        const tb = wb?.tempC ?? -999;
-        if (tb !== ta) return tb - ta;
-      } else if (sortMode === 'coldest') {
-        const ta = wa?.tempC ?? 999;
-        const tb = wb?.tempC ?? 999;
-        if (ta !== tb) return ta - tb;
-      } else if (sortMode === 'localTime') {
-        const ma = wa ? getLocalMinutesOfDay(wa.timezone, wa.utcOffsetSeconds, now) : 9999;
-        const mb = wb ? getLocalMinutesOfDay(wb.timezone, wb.utcOffsetSeconds, now) : 9999;
-        if (ma !== mb) return ma - mb;
-      } else if (sortMode === 'updated') {
-        if (b.updatedAtMs !== a.updatedAtMs) return b.updatedAtMs - a.updatedAtMs;
-      }
-
-      return a.displayName.localeCompare(b.displayName);
-    });
-
-    return list;
-  }, [displayedMembers, weatherByCell, sortMode, now]);
+  const syncedCityCount = useMemo(
+    () => sortedCityGroups.filter((group) => group.hasLocation).length,
+    [sortedCityGroups],
+  );
 
   const handleChangeUnit = (nextUnit: TempUnit) => {
     setUnit(nextUnit);
@@ -966,16 +939,20 @@ export function App() {
   );
 
   const headerTitle = showBoard && activeGroup ? activeGroup.name : 'Weather Friends';
+  const cityCountSuffix =
+    syncedCityCount > 0
+      ? ` · ${syncedCityCount} ${syncedCityCount === 1 ? 'city' : 'cities'}`
+      : '';
   const headerSubtitle = isSessionLoading
     ? 'Syncing…'
     : showSignInGate
       ? 'Sign in to sync'
       : isPreviewMode
-        ? `Preview · ${displayedMembers.length} friends`
+        ? `Preview · ${displayedMembers.length} friends${syncedCityCount < displayedMembers.length ? cityCountSuffix : ''}`
         : showGroupErrorCard
           ? 'Sync issue'
           : activeGroup
-            ? `${liveMembers.length} ${liveMembers.length === 1 ? 'friend' : 'friends'}`
+            ? `${liveMembers.length} ${liveMembers.length === 1 ? 'friend' : 'friends'}${liveMembers.length > 1 && syncedCityCount < liveMembers.length ? cityCountSuffix : ''}`
             : 'No group yet';
 
   return (
@@ -1191,18 +1168,15 @@ export function App() {
             </div>
 
             <section className="cards-grid" aria-label="Friends weather overview">
-              {sortedMembers.map((member) => {
-                const weather =
-                  member.locationSource !== 'unset' && member.city
-                    ? weatherByCell[cellKeyFor(member.lat, member.lon)]
-                    : undefined;
+              {sortedCityGroups.map((group) => {
+                const weather = resolveGroupWeather(group, weatherByCell);
                 return (
                   <FriendCard
-                    key={member.uid}
-                    member={member}
+                    key={group.id}
+                    group={group}
                     weather={weather}
                     unit={unit}
-                    isSelf={member.uid === selfUid}
+                    selfUid={selfUid}
                     isLoading={weatherLoading || (!weatherStats && anyMissingWeather)}
                     now={now}
                     onSetSelfCity={() => setLocationSheetOpen(true)}
@@ -1227,8 +1201,8 @@ export function App() {
                 <>
                   <span>·</span>
                   <span>
-                    {weatherStats.uniqueCells}{' '}
-                    {weatherStats.uniqueCells === 1 ? 'city' : 'cities'} synced
+                    {syncedCityCount || weatherStats.uniqueCells}{' '}
+                    {(syncedCityCount || weatherStats.uniqueCells) === 1 ? 'city' : 'cities'} synced
                   </span>
                 </>
               ) : null}

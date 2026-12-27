@@ -1,34 +1,63 @@
 import { useState } from 'react';
 import { MapPin } from 'lucide-react';
 import type { FriendMember, TempUnit, WeatherSnapshot } from '../types';
-import { formatCoarseCoords } from '../lib/geo';
+import { formatGroupPeopleSummary, type CityWeatherGroup } from '../lib/cityCards';
 import { formatLocalTime, formatRelativeTime, formatSunTime } from '../lib/time';
 import { convertTemp, describeWeatherCode } from '../lib/weather';
 import { WeatherGlyph } from './WeatherGlyph';
 
-interface FriendCardProps {
+const MAX_STACK_AVATARS = 3;
+
+interface MemberAvatarProps {
   member: FriendMember;
+  variant: 'stack' | 'roster';
+}
+
+function MemberAvatar({ member, variant }: MemberAvatarProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showPhoto = Boolean(member.photoURL && failedSrc !== member.photoURL);
+
+  return (
+    <span
+      className={variant === 'stack' ? 'card-avatar card-avatar-stack-item' : 'card-avatar card-avatar-roster'}
+      aria-hidden="true"
+    >
+      {showPhoto && member.photoURL ? (
+        <img
+          src={member.photoURL}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSrc(member.photoURL ?? null)}
+        />
+      ) : (
+        member.avatarEmoji || '☀️'
+      )}
+    </span>
+  );
+}
+
+interface FriendCardProps {
+  group: CityWeatherGroup;
   weather?: WeatherSnapshot;
   unit: TempUnit;
-  isSelf: boolean;
+  selfUid: string;
   isLoading: boolean;
   now: Date;
   onSetSelfCity?: () => void;
 }
 
 export function FriendCard({
-  member,
+  group,
   weather,
   unit,
-  isSelf,
+  selfUid,
   isLoading,
   now,
   onSetSelfCity,
 }: FriendCardProps) {
   const [expanded, setExpanded] = useState(false);
-  const [photoFailed, setPhotoFailed] = useState(false);
 
-  const hasLocation = member.locationSource !== 'unset' && Boolean(member.city);
+  const { hasLocation, isSelfUnset, members } = group;
   const presentation = weather
     ? describeWeatherCode(weather.weatherCode, weather.isDay)
     : null;
@@ -38,14 +67,42 @@ export function FriendCard({
     hasLocation && weather
       ? formatLocalTime(weather.timezone, weather.utcOffsetSeconds, now)
       : '';
-  const updatedText = formatRelativeTime(member.updatedAtMs, now.getTime());
+
+  const peopleSummary = formatGroupPeopleSummary(members, selfUid);
+  const visibleStackMembers = members.slice(0, MAX_STACK_AVATARS);
+  const overflowCount = Math.max(0, members.length - visibleStackMembers.length);
+
+  const canExpand = hasLocation ? Boolean(weather) : !isSelfUnset && members.length > 1;
+  const isExpanded = expanded && canExpand;
+
+  const cardTitle = hasLocation
+    ? group.shortCity
+    : isSelfUnset
+      ? 'Set your city'
+      : 'City not set';
+
+  const cardSubtitle = hasLocation
+    ? localTime || (isLoading ? 'Loading weather…' : group.city)
+    : isSelfUnset
+      ? 'Tap to set your city'
+      : 'Waiting for check-in';
+
+  const tempRangePct = weather
+    ? Math.max(
+        6,
+        Math.min(
+          94,
+          ((weather.tempC - weather.lowC) / Math.max(0.5, weather.highC - weather.lowC)) * 100,
+        ),
+      )
+    : 50;
 
   const handleClick = () => {
-    if (!hasLocation && isSelf && onSetSelfCity) {
+    if (isSelfUnset && onSetSelfCity) {
       onSetSelfCity();
       return;
     }
-    if (hasLocation) {
+    if (canExpand) {
       setExpanded((prev) => !prev);
     }
   };
@@ -56,83 +113,22 @@ export function FriendCard({
       className="friend-card"
       data-theme={theme}
       onClick={handleClick}
-      aria-expanded={hasLocation ? expanded : undefined}
-      id={`friend-card-${member.uid}`}
+      aria-expanded={canExpand ? isExpanded : undefined}
+      id={`city-card-${group.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`}
     >
-      <div className="card-main">
-        <div className="card-left">
-          <div className="card-person">
-            <span className="card-avatar" aria-hidden="true">
-              {member.photoURL && !photoFailed ? (
-                <img
-                  src={member.photoURL}
-                  alt=""
-                  referrerPolicy="no-referrer"
-                  onError={() => setPhotoFailed(true)}
-                />
-              ) : (
-                member.avatarEmoji || '☀️'
-              )}
-            </span>
-            <div className="card-name-group">
-              <div className="card-name-row">
-                <span className="card-name">{member.displayName}</span>
-                {isSelf && member.displayName.trim().toLowerCase() !== 'you' && (
-                  <span className="you-tag">You</span>
-                )}
-              </div>
-              <div className="card-location">
-                {hasLocation ? (
-                  <>
-                    <span>{member.city}</span>
-                    {localTime && (
-                      <>
-                        <span className="card-meta-sep">·</span>
-                        <span className="card-time">{localTime}</span>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  <span>{isSelf ? 'Tap to set your city' : 'City not set yet'}</span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="card-meta">
-            {hasLocation && presentation ? (
-              <>
-                <WeatherGlyph iconKey={presentation.iconKey} size={14} />
-                <span>{presentation.label}</span>
-                <span className="card-meta-sep">·</span>
-                <span className="card-updated">{updatedText}</span>
-              </>
-            ) : hasLocation ? (
-              <span className="card-updated">
-                {isLoading ? 'Loading weather…' : `Updated ${updatedText}`}
-              </span>
-            ) : (
-              <>
-                <MapPin size={13} aria-hidden="true" />
-                <span className="card-updated">Waiting for check-in</span>
-              </>
-            )}
-          </div>
+      <div className="card-top">
+        <div className="card-heading">
+          <span className="card-city">{cardTitle}</span>
+          <span className="card-time">{cardSubtitle}</span>
         </div>
 
-        <div className="card-right">
+        <div className="card-temp-wrap">
           {!hasLocation ? (
             <span className="card-temp" aria-label="No temperature yet">
               --°
             </span>
           ) : weather ? (
-            <>
-              <span className="card-temp">{convertTemp(weather.tempC, unit)}°</span>
-              <div className="card-hl" aria-label="Today's high and low">
-                <span>H:{convertTemp(weather.highC, unit)}°</span>
-                <span>L:{convertTemp(weather.lowC, unit)}°</span>
-              </div>
-            </>
+            <span className="card-temp">{convertTemp(weather.tempC, unit)}°</span>
           ) : isLoading ? (
             <div className="card-temp-skeleton" aria-hidden="true" />
           ) : (
@@ -141,21 +137,116 @@ export function FriendCard({
         </div>
       </div>
 
-      {expanded && hasLocation && weather && (
+      <div className="card-bottom">
+        <div className="card-people">
+          <span className="card-avatar-stack">
+            {visibleStackMembers.map((member) => (
+              <MemberAvatar key={member.uid} member={member} variant="stack" />
+            ))}
+            {overflowCount > 0 && (
+              <span
+                className="card-avatar card-avatar-stack-item card-avatar-overflow"
+                aria-hidden="true"
+              >
+                +{overflowCount}
+              </span>
+            )}
+          </span>
+          <span className="card-people-names">{peopleSummary}</span>
+        </div>
+
+        <div className="card-condition">
+          {hasLocation && presentation ? (
+            <>
+              <WeatherGlyph iconKey={presentation.iconKey} size={14} />
+              <span>{presentation.label}</span>
+            </>
+          ) : hasLocation ? (
+            <span className="card-condition-muted">{isLoading ? 'Syncing…' : '—'}</span>
+          ) : (
+            <>
+              <MapPin size={13} aria-hidden="true" />
+              <span className="card-condition-muted">{isSelfUnset ? 'Check in' : 'Unset'}</span>
+            </>
+          )}
+        </div>
+      </div>
+
+      {isExpanded && hasLocation && weather && (
         <div className="card-details">
-          <div className="detail-item">
-            <span className="detail-label">Feels like</span>
-            <span className="detail-value">{convertTemp(weather.apparentTempC, unit)}°</span>
+          <div className="card-metrics">
+            <div className="detail-item">
+              <span className="detail-label">High / Low</span>
+              <div
+                className="detail-range-row"
+                aria-label={`Low ${convertTemp(weather.lowC, unit)} degrees, high ${convertTemp(weather.highC, unit)} degrees`}
+              >
+                <span className="detail-range-low">{convertTemp(weather.lowC, unit)}°</span>
+                <div className="detail-range-track" aria-hidden="true">
+                  <div className="detail-range-fill" />
+                  <div className="detail-range-dot" style={{ left: `${tempRangePct}%` }} />
+                </div>
+                <span className="detail-range-high">{convertTemp(weather.highC, unit)}°</span>
+              </div>
+            </div>
+
+            <div className="detail-item detail-item-center">
+              <span className="detail-label">Feels like</span>
+              <span className="detail-value">{convertTemp(weather.apparentTempC, unit)}°</span>
+            </div>
+
+            <div className="detail-item detail-item-end">
+              <span className="detail-label">Sun</span>
+              <span className="detail-value">
+                {formatSunTime(weather.sunriseIso)} · {formatSunTime(weather.sunsetIso)}
+              </span>
+            </div>
           </div>
-          <div className="detail-item">
-            <span className="detail-label">Sun</span>
-            <span className="detail-value">
-              {formatSunTime(weather.sunriseIso)} / {formatSunTime(weather.sunsetIso)}
+
+          <div className="card-roster">
+            <span className="detail-label">
+              {members.length === 1
+                ? 'Last check-in'
+                : `In ${group.shortCity} · ${members.length}`}
             </span>
+            <div className="card-roster-list">
+              {members.map((member) => {
+                const isSelf = member.uid === selfUid;
+                return (
+                  <div key={member.uid} className="card-roster-row">
+                    <div className="card-roster-person">
+                      <MemberAvatar member={member} variant="roster" />
+                      <span className="card-roster-name">{member.displayName}</span>
+                      {isSelf && member.displayName.trim().toLowerCase() !== 'you' && (
+                        <span className="you-tag">You</span>
+                      )}
+                    </div>
+                    <span className="card-roster-updated">
+                      {formatRelativeTime(member.updatedAtMs, now.getTime())}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-          <div className="detail-item">
-            <span className="detail-label">~11 km grid</span>
-            <span className="detail-value">{formatCoarseCoords(member.lat, member.lon)}</span>
+        </div>
+      )}
+
+      {isExpanded && !hasLocation && !isSelfUnset && (
+        <div className="card-details">
+          <div className="card-roster card-roster-standalone">
+            <span className="detail-label">Waiting for check-in · {members.length}</span>
+            <div className="card-roster-list">
+              {members.map((member) => (
+                <div key={member.uid} className="card-roster-row">
+                  <div className="card-roster-person">
+                    <MemberAvatar member={member} variant="roster" />
+                    <span className="card-roster-name">{member.displayName}</span>
+                  </div>
+                  <span className="card-roster-updated">Not set</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}
