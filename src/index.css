@@ -928,7 +928,16 @@ a:focus-visible {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  animation: wf-backdrop-in 0.18s ease;
+  overscroll-behavior: contain;
+  animation: wf-backdrop-in 0.2s ease;
+}
+
+.sheet-backdrop.sheet-settled {
+  animation: none;
+}
+
+.sheet-backdrop.is-closing {
+  pointer-events: none;
 }
 
 @media (min-width: 640px) {
@@ -948,36 +957,92 @@ a:focus-visible {
 }
 
 .sheet-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: 460px;
   max-height: min(88dvh, 680px);
-  overflow-y: auto;
   background: var(--bg-sheet);
   border-top: 1px solid var(--border-strong);
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
-  padding: 10px 20px calc(22px + var(--safe-bottom));
   box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.45);
-  animation: wf-sheet-up 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: wf-sheet-up 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+/* Extend sheet background below the viewport edge so upward rubber-band never leaves a gap */
+.sheet-panel::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% - 1px);
+  height: 120px;
+  background: var(--bg-sheet);
+  pointer-events: none;
+}
+
+.sheet-panel.sheet-settled {
+  animation: none;
+}
+
+.sheet-panel.is-closing {
+  pointer-events: none;
 }
 
 @media (min-width: 640px) {
   .sheet-panel {
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sheet);
-    padding: 18px 22px 22px;
     box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+    animation: wf-sheet-modal-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sheet-panel::after {
+    display: none;
   }
 }
 
 @keyframes wf-sheet-up {
   from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes wf-sheet-modal-in {
+  from {
     opacity: 0;
-    transform: translateY(24px);
+    transform: translate3d(0, 18px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
+}
+
+.sheet-drag-header {
+  flex-shrink: 0;
+  padding: 0 20px 12px;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.sheet-panel.is-dragging .sheet-drag-header {
+  cursor: grabbing;
+}
+
+.sheet-handle-zone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 0 14px;
 }
 
 .sheet-handle {
@@ -985,11 +1050,28 @@ a:focus-visible {
   height: 4px;
   border-radius: 99px;
   background: var(--border-strong);
-  margin: 0 auto 14px;
+  transition: background-color 0.16s ease, transform 0.16s ease;
+}
+
+.sheet-drag-header:hover .sheet-handle,
+.sheet-panel.is-dragging .sheet-handle {
+  background: var(--text-muted);
+}
+
+.sheet-panel.is-dragging .sheet-handle {
+  transform: scaleX(1.12);
 }
 
 @media (min-width: 640px) {
-  .sheet-handle {
+  .sheet-drag-header {
+    padding: 18px 22px 12px;
+    touch-action: auto;
+    user-select: auto;
+    -webkit-user-select: auto;
+    cursor: default;
+  }
+
+  .sheet-handle-zone {
     display: none;
   }
 }
@@ -999,7 +1081,6 @@ a:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
 }
 
 .sheet-title {
@@ -1007,6 +1088,21 @@ a:focus-visible {
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+.sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 20px calc(22px + var(--safe-bottom));
+}
+
+@media (min-width: 640px) {
+  .sheet-body {
+    padding: 4px 22px 22px;
+  }
 }
 
 .sheet-close {
