@@ -1,4 +1,4 @@
-import type { CitySuggestion, CoarseLocation } from '../types';
+import type { CoarseLocation } from '../types';
 
 const US_STATE_ABBR: Record<string, string> = {
   Alabama: 'AL',
@@ -86,53 +86,6 @@ function formatCityDisplay(name: string, admin1: string | undefined, countryCode
     return `${cleanName}, ${admin1}`;
   }
   return code ? `${cleanName}, ${code}` : cleanName;
-}
-
-interface OpenMeteoGeoResult {
-  id: number;
-  name: string;
-  latitude: number;
-  longitude: number;
-  admin1?: string;
-  country?: string;
-  country_code?: string;
-}
-
-export async function searchCities(
-  query: string,
-  signal?: AbortSignal,
-): Promise<CitySuggestion[]> {
-  const trimmed = query.trim();
-  if (trimmed.length < 2) return [];
-
-  const url = new URL('https://geocoding-api.open-meteo.com/v1/search');
-  url.searchParams.set('name', trimmed);
-  url.searchParams.set('count', '6');
-  url.searchParams.set('language', 'en');
-  url.searchParams.set('format', 'json');
-
-  const response = await fetch(url.toString(), { signal });
-  if (!response.ok) {
-    throw new Error('Could not search cities right now.');
-  }
-
-  const data = (await response.json()) as { results?: OpenMeteoGeoResult[] };
-  if (!Array.isArray(data.results)) return [];
-
-  return data.results.map((item) => {
-    const countryCode = item.country_code ?? '';
-    const country = item.country ?? countryCode;
-    return {
-      id: String(item.id),
-      name: item.name,
-      admin1: item.admin1,
-      country,
-      countryCode,
-      displayCity: formatCityDisplay(item.name, item.admin1, countryCode),
-      lat: roundCoord(item.latitude),
-      lon: roundCoord(item.longitude),
-    };
-  });
 }
 
 interface BigDataCloudResponse {
@@ -276,7 +229,7 @@ export function requestForegroundCity(): Promise<CoarseLocation> {
     if (!('geolocation' in navigator)) {
       reject(
         new GeolocationLookupError(
-          'Location is unavailable in this browser. Search for your city instead.',
+          'Location is unavailable in this browser.',
           'unavailable',
         ),
       );
@@ -306,21 +259,21 @@ export function requestForegroundCity(): Promise<CoarseLocation> {
         if (error.code === error.PERMISSION_DENIED) {
           reject(
             new GeolocationLookupError(
-              'Location access was declined. You can search for your city below.',
+              'Location access was declined. Allow location access in your browser settings and try again.',
               'denied',
             ),
           );
         } else if (error.code === error.TIMEOUT) {
           reject(
             new GeolocationLookupError(
-              'Location lookup timed out. Try again or search manually.',
+              'Location lookup timed out. Please try again.',
               'timeout',
             ),
           );
         } else {
           reject(
             new GeolocationLookupError(
-              'Could not determine location. Search for your city below.',
+              'Could not determine your location. Please try again.',
               'unavailable',
             ),
           );

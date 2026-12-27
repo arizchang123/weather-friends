@@ -55,17 +55,6 @@ export interface WeatherSnapshot {
   fetchedAt: number;
 }
 
-export interface CitySuggestion {
-  id: string;
-  name: string;
-  admin1?: string;
-  country: string;
-  countryCode: string;
-  displayCity: string;
-  lat: number;
-  lon: number;
-}
-
 export interface CoarseLocation {
   city: string;
   country: string;

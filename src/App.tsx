@@ -606,7 +606,6 @@ export function App() {
   const applySelfLocation = useCallback(
     async (
       location: CoarseLocation,
-      source: 'gps' | 'manual',
       options?: { silent?: boolean; toastLabel?: string },
     ) => {
       if (isPreviewMode) {
@@ -620,7 +619,7 @@ export function App() {
               country: location.country,
               lat: location.lat,
               lon: location.lon,
-              locationSource: source,
+              locationSource: 'gps' as const,
               updatedAtMs,
             };
             try {
@@ -651,7 +650,7 @@ export function App() {
         return;
       }
 
-      await updateMemberLocation(activeGroupId, user.uid, location, source);
+      await updateMemberLocation(activeGroupId, user.uid, location, 'gps');
       setSyncPromptDismissed(true);
       if (!options?.silent) {
         notify(options?.toastLabel ?? `Checked in to ${location.city}`);
@@ -664,8 +663,7 @@ export function App() {
     showBoard &&
       locationSyncKey &&
       selfLocationSource &&
-      selfLocationSource !== 'manual' &&
-      !(selfLocationSource === 'unset' && isPreviewMode) &&
+      (!isPreviewMode || selfLocationSource === 'gps') &&
       !geoPermissionDenied &&
       geoAutoFailedKey !== locationSyncKey,
   );
@@ -673,7 +671,7 @@ export function App() {
     shouldAutoSyncLocation && settledLocationKey !== locationSyncKey,
   );
 
-  // Automatically sync coarse foreground city on app open and resume (respecting manual check-ins)
+  // Automatically sync coarse foreground city on app open and resume
   useEffect(() => {
     if (!shouldAutoSyncLocation || !locationSyncKey || !selfLocationSource) return;
     if (attemptedLocationKeyRef.current === locationSyncKey) return;
@@ -698,12 +696,12 @@ export function App() {
         const coarse = await requestForegroundCity();
         if (cancelled) return;
 
-        // Guard against sign-out, group switch, or manual check-in while locating
+        // Guard against sign-out or group switch while locating
         if (selfUidRef.current !== startedUid || activeGroupIdRef.current !== startedGroupId) {
           return;
         }
         const latestSelf = selfMemberRef.current;
-        if (!latestSelf || latestSelf.locationSource === 'manual') {
+        if (!latestSelf) {
           return;
         }
 
@@ -716,7 +714,7 @@ export function App() {
         const timestampStale = Date.now() - latestSelf.updatedAtMs >= SAME_CITY_TOUCH_MS;
 
         if (locationChanged || timestampStale) {
-          await applySelfLocation(coarse, 'gps', {
+          await applySelfLocation(coarse, {
             silent: !locationChanged,
             toastLabel: `Synced to ${coarse.city}`,
           });
@@ -780,25 +778,23 @@ export function App() {
     }
   };
 
-  const handleSelectLocation = async (location: CoarseLocation, source: 'gps' | 'manual') => {
-    if (source === 'gps') {
-      setGeoPermissionDenied(false);
-    }
+  const handleSelectLocation = async (location: CoarseLocation) => {
+    setGeoPermissionDenied(false);
     if (locationSyncKey) {
       attemptedLocationKeyRef.current = locationSyncKey;
       setSettledLocationKey(locationSyncKey);
     }
     setGeoAutoFailedKey('');
-    await applySelfLocation(location, source);
+    await applySelfLocation(location);
   };
 
   const handleQuickGpsSync = async () => {
     setQuickLocating(true);
     try {
       const coarse = await requestForegroundCity();
-      await handleSelectLocation(coarse, 'gps');
+      await handleSelectLocation(coarse);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Location unavailable — pick a city manually');
+      notify(err instanceof Error ? err.message : 'Could not sync your current city');
       setLocationSheetOpen(true);
     } finally {
       setQuickLocating(false);
@@ -1038,7 +1034,7 @@ export function App() {
           <section className="sync-banner" aria-label="Sync your city">
             <div className="sync-banner-copy">
               <span className="sync-banner-title">
-                {liveGeoFallbackPrompt ? 'Set your city' : 'Share your current city?'}
+                {liveGeoFallbackPrompt ? 'Sync your city' : 'Share your current city?'}
               </span>
               <span className="sync-banner-sub">Rounded to ~11 km · never tracks in background</span>
             </div>
@@ -1046,12 +1042,12 @@ export function App() {
               {liveGeoFallbackPrompt ? (
                 <button
                   type="button"
-                  id="btn-banner-pick-city"
+                  id="btn-banner-checkin"
                   className="pill-btn primary"
                   onClick={() => setLocationSheetOpen(true)}
                 >
-                  <MapPin size={13} />
-                  <span>Pick city</span>
+                  <Navigation size={13} />
+                  <span>Check in</span>
                 </button>
               ) : (
                 <button

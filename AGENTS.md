@@ -8,7 +8,7 @@ Guide for coding agents working on **Weather Friends** — a minimalistic, mobil
 - **Strict $0/month architecture:**
   - **Hosting:** Static SPA on **GitHub Pages** (`https://weather.arizchang.com/` via `public/CNAME` and `.github/workflows/deploy.yml`). Do not introduce servers, paid GCP resources, or Firebase Blaze-only features (e.g. Cloud Functions).
   - **Backend:** **Firebase Spark** (free tier) using Google Sign-In and Cloud Firestore.
-  - **External APIs (free, keyless, client-side):** Open-Meteo Forecast API, Open-Meteo Geocoding API, BigDataCloud client reverse geocoding, and OpenStreetMap Nominatim (fallback).
+  - **External APIs (free, keyless, client-side):** Open-Meteo Forecast API, BigDataCloud client reverse geocoding, and OpenStreetMap Nominatim (fallback).
 - **Privacy-first location:** Never add background GPS tracking. Foreground coordinates must be rounded on-device to **1 decimal place (`0.1°`, ~11 km grid)** via `roundCoord()` *before* reverse geocoding or writing to Firestore.
 - **Stack:** React 19, TypeScript (`tsc -b`), Vite 8, Bun (package manager & test runner), `firebase` Web SDK v13, `lucide-react`, and plain CSS (`src/index.css` — no CSS framework).
 
@@ -34,7 +34,7 @@ weather-friends/
 │   │   ├── BottomSheet.tsx         # Accessible reusable modal sheet (backdrop click + Escape key close)
 │   │   ├── FriendCard.tsx          # Weather-reactive friend card with expandable details drawer
 │   │   ├── GroupSheet.tsx          # Invite code display/share, join/create group tabs, solo sample toggle, leave group
-│   │   ├── LocationSheet.tsx       # Foreground GPS check-in, debounced city search, and quick-pick cities
+│   │   ├── LocationSheet.tsx       # Minimal foreground GPS check-in sheet
 │   │   ├── SettingsSheet.tsx       # Minimal settings sheet with sign-out action
 │   │   ├── SignInPrompt.tsx        # Landing Google Sign-In gate when Firebase is configured (+ preview escape hatch)
 │   │   └── WeatherGlyph.tsx        # Maps WeatherIconKey to lucide-react weather icons
@@ -42,7 +42,7 @@ weather-friends/
 │       ├── firebase.ts             # Conditional Firebase Spark init, Google popup auth, structured Firestore error wrapper
 │       ├── groupStore.ts           # Firestore CRUD, atomic writeBatch group mutations, realtime listeners, invite helpers
 │       ├── weather.ts              # Deduplicated batched Open-Meteo client, 20-min localStorage cache, WMO code mapping
-│       ├── geo.ts                  # 0.1° rounding, cell keys, Open-Meteo city search, BigDataCloud/Nominatim reverse geocode
+│       ├── geo.ts                  # 0.1° rounding, cell keys, BigDataCloud/Nominatim reverse geocode, foreground GPS lookup
 │       ├── time.ts                 # Friend local clock, minutes-of-day sorting, sunrise/sunset and relative-time formatting
 │       └── demoData.ts             # Sample friend group/members for Preview mode
 ├── tests/
@@ -112,7 +112,7 @@ There is intentionally **no manual refresh button**. Sync is driven by `openSync
 
 - **Triggers:** Initial mount, `visibilitychange` (`visible`) and `pageshow` (`persisted` bfcache restore) with a **60-second cooldown** (`RESUME_SYNC_COOLDOWN_MS`), browser `online` events (bypasses cooldown), and a 30-second interval that keeps friend clocks current and refreshes weather if left open past the 20-minute cache TTL.
 - **Weather sync:** Each new `openSyncEpoch` forces a fresh batched Open-Meteo fetch for all active cells; adding/moving a single friend fetches only uncached/stale cells.
-- **Foreground location auto-sync:** Runs once per `openSyncEpoch` when on the board, `selfMember.locationSource !== 'manual'` (respects manual travel check-ins), and geolocation permission is not denied.
+- **Foreground location auto-sync:** Runs once per `openSyncEpoch` when on the board (in Preview mode only after opting into GPS) and geolocation permission is not denied.
   - `requestForegroundCity()` calls `navigator.geolocation.getCurrentPosition` (`enableHighAccuracy: false`, 10s timeout, 3-min `maximumAge`).
   - `reverseGeocodeCoarse()` rounds coordinates to `0.1°` *first*, then queries BigDataCloud → Nominatim fallback → formatted coarse coordinates fallback.
   - Writes to Firestore only if location/source changed or `updatedAtMs` is at least **10 minutes** old (`SAME_CITY_TOUCH_MS`).
