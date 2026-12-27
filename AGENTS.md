@@ -34,7 +34,7 @@ weather-friends/
 │   ├── components/
 │   │   ├── BottomSheet.tsx         # Accessible reusable modal sheet (backdrop click + Escape key close)
 │   │   ├── FriendCard.tsx          # Weather-reactive friend card with expandable details drawer
-│   │   ├── GroupsDrawer.tsx        # Minimalist header-switcher drawer: group list (max 5), create/join group tabs
+│   │   ├── GroupsDrawer.tsx        # Minimalist header-switcher drawer: group list (max 5), scoped create/join group views
 │   │   ├── GroupSheet.tsx          # Active group invite code display/share, solo sample toggle, leave group
 │   │   ├── SettingsSheet.tsx       # Minimal settings sheet with temperature unit toggle, inline feedback form, and sign-out action
 │   │   ├── SignInPrompt.tsx        # Landing Google Sign-In gate when Firebase is configured (+ preview escape hatch)

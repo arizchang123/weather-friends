@@ -1,7 +1,5 @@
 import { useState } from 'react';
 import { Check, ChevronLeft, ExternalLink, Loader2, Plus, UserPlus, Users } from 'lucide-react';
-import { LayoutGroup } from 'motion/react';
-import * as m from 'motion/react-m';
 import type { FriendGroup } from '../types';
 import { getStandaloneUrl, isFirebaseConfigured } from '../lib/firebase';
 import {
@@ -9,10 +7,10 @@ import {
   MAX_GROUPS_PER_USER,
   normalizeInviteCode,
 } from '../lib/groupStore';
-import { PILL_SPRING } from '../lib/motion';
 import { BottomSheet } from './BottomSheet';
 
 export type GroupsDrawerInitialView = 'list' | 'join' | 'create';
+type GroupsDrawerView = GroupsDrawerInitialView;
 
 interface GroupsDrawerProps {
   open: boolean;
@@ -30,8 +28,16 @@ interface GroupsDrawerProps {
   onJoinGroup: (code: string) => Promise<void>;
 }
 
+interface GroupsDrawerBodyProps extends Omit<GroupsDrawerProps, 'open' | 'initialView'> {
+  view: GroupsDrawerView;
+  initialResolvedView: GroupsDrawerView;
+  onChangeView: (view: GroupsDrawerView) => void;
+}
+
 function GroupsDrawerBody({
-  initialView,
+  view,
+  initialResolvedView,
+  onChangeView,
   onClose,
   isPreviewMode,
   isSignedIn,
@@ -43,18 +49,11 @@ function GroupsDrawerBody({
   onSignIn,
   onCreateGroup,
   onJoinGroup,
-}: Omit<GroupsDrawerProps, 'open'>) {
+}: GroupsDrawerBodyProps) {
   const canAddMore = groups.length < MAX_GROUPS_PER_USER;
   const requiresSignInToMutate = isPreviewMode && isFirebaseConfigured;
-  const startInForm =
-    !requiresSignInToMutate &&
-    canAddMore &&
-    (groups.length === 0 || initialView === 'join' || initialView === 'create');
+  const showBackButton = groups.length > 0 || initialResolvedView === 'list';
 
-  const [view, setView] = useState<'list' | 'add'>(startInForm ? 'add' : 'list');
-  const [tab, setTab] = useState<'join' | 'create'>(
-    initialView === 'create' ? 'create' : 'join',
-  );
   const [joinCode, setJoinCode] = useState(pendingJoinCode);
   const [groupName, setGroupName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -122,7 +121,7 @@ function GroupsDrawerBody({
     <div className="sheet-stack">
       {view === 'list' ? (
         <>
-          {groups.length > 0 && (
+          {groups.length > 0 ? (
             <div className="groups-list" role="list" aria-label="Your groups">
               {groups.map((group) => {
                 const isActive = group.id === activeGroupId;
@@ -156,6 +155,12 @@ function GroupsDrawerBody({
                 );
               })}
             </div>
+          ) : (
+            !requiresSignInToMutate && (
+              <p className="sheet-note">
+                Create a private group for your circle or join one with a shared invite code.
+              </p>
+            )
           )}
 
           {requiresSignInToMutate ? (
@@ -196,9 +201,8 @@ function GroupsDrawerBody({
                     id="btn-drawer-create-group"
                     className="action-btn primary"
                     onClick={() => {
-                      setTab('create');
                       setError(null);
-                      setView('add');
+                      onChangeView('create');
                     }}
                   >
                     <Plus size={15} />
@@ -209,18 +213,19 @@ function GroupsDrawerBody({
                     id="btn-drawer-join-group"
                     className="action-btn secondary"
                     onClick={() => {
-                      setTab('join');
                       setError(null);
-                      setView('add');
+                      onChangeView('join');
                     }}
                   >
                     <UserPlus size={15} />
                     <span>Join with code</span>
                   </button>
                 </div>
-                <p className="groups-limit-note">
-                  {groups.length} of {MAX_GROUPS_PER_USER} groups
-                </p>
+                {groups.length > 0 && (
+                  <p className="groups-limit-note">
+                    {groups.length} of {MAX_GROUPS_PER_USER} groups
+                  </p>
+                )}
               </>
             ) : (
               <p className="groups-limit-note">
@@ -230,127 +235,96 @@ function GroupsDrawerBody({
             )
           ) : null}
         </>
-      ) : (
+      ) : view === 'join' ? (
         <>
-          {groups.length > 0 && (
+          {showBackButton && (
             <button
               type="button"
               className="sheet-back-btn"
               onClick={() => {
-                setView('list');
                 setError(null);
+                onChangeView('list');
               }}
+              disabled={busy}
             >
               <ChevronLeft size={15} aria-hidden="true" />
-              <span>Back to groups</span>
+              <span>{groups.length > 0 ? 'Back to groups' : 'Back'}</span>
             </button>
           )}
 
-          <LayoutGroup id="groups-drawer-tabs">
-            <div className="sheet-tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'join'}
-                className={`sheet-tab ${tab === 'join' ? 'active' : ''}`}
-                onClick={() => {
-                  setTab('join');
-                  setError(null);
-                }}
-              >
-                {tab === 'join' && (
-                  <m.span
-                    layoutId="groups-drawer-tab-indicator"
-                    className="sheet-tab-indicator"
-                    style={{ borderRadius: 9 }}
-                    transition={PILL_SPRING}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="sheet-tab-label">Join with code</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'create'}
-                className={`sheet-tab ${tab === 'create' ? 'active' : ''}`}
-                onClick={() => {
-                  setTab('create');
-                  setError(null);
-                }}
-              >
-                {tab === 'create' && (
-                  <m.span
-                    layoutId="groups-drawer-tab-indicator"
-                    className="sheet-tab-indicator"
-                    style={{ borderRadius: 9 }}
-                    transition={PILL_SPRING}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="sheet-tab-label">Create group</span>
-              </button>
+          <form className="sheet-stack" onSubmit={handleJoinSubmit}>
+            <div className="field-group">
+              <label className="field-label" htmlFor="invite-code-input">
+                Shared invite code
+              </label>
+              <input
+                id="invite-code-input"
+                type="text"
+                className="text-input code-input"
+                placeholder="SKY8R4"
+                maxLength={9}
+                value={joinCode}
+                onChange={(e) => setJoinCode(normalizeInviteCode(e.target.value))}
+                autoComplete="off"
+                autoCapitalize="characters"
+              />
             </div>
-          </LayoutGroup>
-
-          {tab === 'join' ? (
-            <form className="sheet-stack" onSubmit={handleJoinSubmit}>
-              <div className="field-group">
-                <label className="field-label" htmlFor="invite-code-input">
-                  Shared invite code
-                </label>
-                <input
-                  id="invite-code-input"
-                  type="text"
-                  className="text-input code-input"
-                  placeholder="SKY8R4"
-                  maxLength={9}
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(normalizeInviteCode(e.target.value))}
-                  autoComplete="off"
-                  autoCapitalize="characters"
-                />
-              </div>
-              <button
-                type="submit"
-                id="btn-join-group-submit"
-                className="action-btn primary"
-                disabled={busy || normalizeInviteCode(joinCode).length < 6}
-              >
-                {busy ? <Loader2 size={16} className="spin" /> : null}
-                <span>Join friend group</span>
-              </button>
-            </form>
-          ) : (
-            <form className="sheet-stack" onSubmit={handleCreateSubmit}>
-              <div className="field-group">
-                <label className="field-label" htmlFor="group-name-input">
-                  Group name
-                </label>
-                <input
-                  id="group-name-input"
-                  type="text"
-                  className="text-input"
-                  placeholder="Weekend Crew"
-                  maxLength={40}
-                  value={groupName}
-                  onChange={(e) => setGroupName(e.target.value)}
-                />
-              </div>
-              <p className="sheet-note">
-                We’ll generate a single invite code and link you can text to your friends.
-              </p>
-              <button
-                type="submit"
-                id="btn-create-group-submit"
-                className="action-btn primary"
-                disabled={busy}
-              >
-                {busy ? <Loader2 size={16} className="spin" /> : null}
-                <span>Create &amp; get invite code</span>
-              </button>
-            </form>
+            <button
+              type="submit"
+              id="btn-join-group-submit"
+              className="action-btn primary"
+              disabled={busy || normalizeInviteCode(joinCode).length < 6}
+            >
+              {busy ? <Loader2 size={16} className="spin" /> : null}
+              <span>Join friend group</span>
+            </button>
+          </form>
+        </>
+      ) : (
+        <>
+          {showBackButton && (
+            <button
+              type="button"
+              className="sheet-back-btn"
+              onClick={() => {
+                setError(null);
+                onChangeView('list');
+              }}
+              disabled={busy}
+            >
+              <ChevronLeft size={15} aria-hidden="true" />
+              <span>{groups.length > 0 ? 'Back to groups' : 'Back'}</span>
+            </button>
           )}
+
+          <form className="sheet-stack" onSubmit={handleCreateSubmit}>
+            <div className="field-group">
+              <label className="field-label" htmlFor="group-name-input">
+                Group name
+              </label>
+              <input
+                id="group-name-input"
+                type="text"
+                className="text-input"
+                placeholder="Weekend Crew"
+                maxLength={40}
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+              />
+            </div>
+            <p className="sheet-note">
+              We’ll generate a single invite code and link you can text to your friends.
+            </p>
+            <button
+              type="submit"
+              id="btn-create-group-submit"
+              className="action-btn primary"
+              disabled={busy}
+            >
+              {busy ? <Loader2 size={16} className="spin" /> : null}
+              <span>Create &amp; get invite code</span>
+            </button>
+          </form>
         </>
       )}
 
@@ -364,12 +338,48 @@ function GroupsDrawerBody({
 }
 
 export function GroupsDrawer(props: GroupsDrawerProps) {
-  const { open, onClose, groups } = props;
-  const title = groups.length === 0 ? 'Friend group' : 'Groups';
+  const { open, initialView, onClose, isPreviewMode, groups } = props;
+  const canAddMore = groups.length < MAX_GROUPS_PER_USER;
+  const requiresSignInToMutate = isPreviewMode && isFirebaseConfigured;
+
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [viewOverride, setViewOverride] = useState<GroupsDrawerView | null>(null);
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    setViewOverride(null);
+  }
+
+  const resolvedInitialView: GroupsDrawerView =
+    requiresSignInToMutate || !canAddMore ? 'list' : initialView;
+  const view: GroupsDrawerView =
+    requiresSignInToMutate || !canAddMore ? 'list' : (viewOverride ?? resolvedInitialView);
+
+  const handleClose = () => {
+    setViewOverride(null);
+    onClose();
+  };
+
+  const title =
+    view === 'create'
+      ? 'Create group'
+      : view === 'join'
+        ? 'Join with code'
+        : groups.length === 0
+          ? 'Friend group'
+          : 'Groups';
 
   return (
-    <BottomSheet open={open} title={title} onClose={onClose}>
-      {open && <GroupsDrawerBody {...props} />}
+    <BottomSheet open={open} title={title} onClose={handleClose}>
+      {open && (
+        <GroupsDrawerBody
+          {...props}
+          onClose={handleClose}
+          view={view}
+          initialResolvedView={resolvedInitialView}
+          onChangeView={setViewOverride}
+        />
+      )}
     </BottomSheet>
   );
 }

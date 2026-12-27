@@ -5,6 +5,7 @@ import {
   Loader2,
   LogIn,
   Navigation,
+  Plus,
   RefreshCw,
   Settings,
   UserPlus,
@@ -902,7 +903,7 @@ export function App() {
             : [];
       if (!user || targetGroupIds.length === 0) {
         if (!options?.silent) {
-          openGroupsDrawer('join');
+          openGroupsDrawer('list');
           notify('Join or create a group first');
         }
         return;
@@ -1386,7 +1387,7 @@ export function App() {
                   if (activeGroup) {
                     setGroupSheetOpen(true);
                   } else {
-                    openGroupsDrawer('join');
+                    openGroupsDrawer('list');
                   }
                 }}
                 aria-label={activeGroup ? 'Invite friends to this group' : 'Join or create a group'}
@@ -1513,15 +1514,28 @@ export function App() {
               Weather Friends uses a single shared invite code so only your circle can see
               everyone’s city and local sky.
             </p>
-            <button
-              type="button"
-              className="pill-btn primary"
-              style={{ height: 40, padding: '0 18px', marginTop: 6 }}
-              onClick={() => openGroupsDrawer('join')}
-            >
-              <UserPlus size={15} />
-              <span>Enter invite code or create group</span>
-            </button>
+            <div className="empty-state-actions">
+              <button
+                type="button"
+                id="btn-empty-create-group"
+                className="pill-btn primary"
+                style={{ height: 40, padding: '0 18px' }}
+                onClick={() => openGroupsDrawer('create')}
+              >
+                <Plus size={15} />
+                <span>Create group</span>
+              </button>
+              <button
+                type="button"
+                id="btn-empty-join-group"
+                className="pill-btn secondary"
+                style={{ height: 40, padding: '0 18px' }}
+                onClick={() => openGroupsDrawer('join')}
+              >
+                <UserPlus size={15} />
+                <span>Join with code</span>
+              </button>
+            </div>
           </section>
         ) : (
           <>

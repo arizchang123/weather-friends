@@ -308,6 +308,16 @@ a:focus-visible {
   opacity: 0.9;
 }
 
+.pill-btn.secondary {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.pill-btn.secondary:hover {
+  background: var(--bg-surface-hover);
+}
+
 .pill-btn.ghost {
   background: transparent;
   color: var(--text-secondary);
@@ -1484,6 +1494,14 @@ a:focus-visible {
   font-size: 13.5px;
   color: var(--text-secondary);
   max-width: 300px;
+}
+
+.empty-state-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .toggle-row {
