@@ -1,6 +1,6 @@
 export type TempUnit = 'F' | 'C';
 
-export type SortMode = 'warmest' | 'coldest' | 'localTime' | 'updated';
+export type SortMode = 'warmest' | 'coldest';
 
 export type LocationSource = 'gps' | 'manual' | 'unset';
 

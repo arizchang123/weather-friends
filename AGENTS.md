@@ -42,7 +42,7 @@ weather-friends/
 │       ├── groupStore.ts           # Firestore CRUD, atomic writeBatch group mutations, realtime listeners, invite helpers
 │       ├── weather.ts              # Deduplicated batched Open-Meteo client, 20-min localStorage cache, WMO code mapping
 │       ├── geo.ts                  # 0.1° rounding, cell keys, BigDataCloud/Nominatim reverse geocode, foreground GPS lookup
-│       ├── time.ts                 # Friend local clock, minutes-of-day sorting, sunrise/sunset and relative-time formatting
+│       ├── time.ts                 # Friend local clock, sunrise/sunset, and relative-time formatting
 │       └── demoData.ts             # Sample friend group/members for Preview mode
 ├── tests/
 │   └── groupSync.test.ts           # Bun unit tests for server-confirmed group subscription logic and invite formatting
@@ -79,7 +79,7 @@ There is no client-side router or global state library; `src/App.tsx` owns sessi
 - **Live mode (`isLiveSignedIn`):** Uses Google Sign-In (`signInWithPopup`) and live Firestore listeners. If a live group has `<= 1` member, `GroupSheet` offers a `"Preview with sample friends"` toggle (`showSampleWithLive`).
 
 **Client storage keys:**
-- `localStorage`: `weather_friends_cache_v1` (weather snapshots), `weather_friends_unit_v1` (`'F'` default or `'C'`), `weather_friends_sort_v1` (`warmest` | `coldest` | `localTime` | `updated`), `weather_friends_demo_self_v1` (preview self edits).
+- `localStorage`: `weather_friends_cache_v1` (weather snapshots), `weather_friends_unit_v1` (`'F'` default or `'C'`), `weather_friends_sort_v1` (`warmest` | `coldest`), `weather_friends_demo_self_v1` (preview self edits).
 - `sessionStorage`: `weather_friends_sync_dismissed_v1` (dismissed location prompt banner).
 
 ### 2. Firestore Data Model & Security Rules

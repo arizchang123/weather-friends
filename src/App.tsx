@@ -62,8 +62,6 @@ const SAME_CITY_TOUCH_MS = 10 * 60 * 1000;
 const SORT_OPTIONS: Array<{ id: SortMode; label: string }> = [
   { id: 'warmest', label: 'Warmest' },
   { id: 'coldest', label: 'Coldest' },
-  { id: 'localTime', label: 'Local time' },
-  { id: 'updated', label: 'Updated' },
 ];
 
 function loadSavedUnit(): TempUnit {
@@ -77,7 +75,7 @@ function loadSavedUnit(): TempUnit {
 function loadSavedSort(): SortMode {
   try {
     const val = window.localStorage.getItem(SORT_STORAGE_KEY);
-    if (val === 'warmest' || val === 'coldest' || val === 'localTime' || val === 'updated') {
+    if (val === 'warmest' || val === 'coldest') {
       return val;
     }
   } catch {
@@ -753,8 +751,8 @@ export function App() {
   // Grouped & sorted city cards
   const sortedCityGroups = useMemo(() => {
     const groups = groupMembersByCity(displayedMembers, selfUid, weatherByCell);
-    return sortCityGroups(groups, weatherByCell, sortMode, now);
-  }, [displayedMembers, selfUid, weatherByCell, sortMode, now]);
+    return sortCityGroups(groups, weatherByCell, sortMode);
+  }, [displayedMembers, selfUid, weatherByCell, sortMode]);
 
   const syncedCityCount = useMemo(
     () => sortedCityGroups.filter((group) => group.hasLocation).length,

@@ -29,35 +29,6 @@ export function formatLocalTime(
   return '';
 }
 
-export function getLocalMinutesOfDay(
-  timezone: string | undefined,
-  utcOffsetSeconds: number | undefined,
-  now: Date,
-): number {
-  if (timezone) {
-    try {
-      const parts = new Intl.DateTimeFormat('en-US', {
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-        timeZone: timezone,
-      }).formatToParts(now);
-      const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
-      const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
-      return hour * 60 + minute;
-    } catch {
-      // Fallback below.
-    }
-  }
-
-  if (typeof utcOffsetSeconds === 'number') {
-    const shifted = new Date(now.getTime() + utcOffsetSeconds * 1000);
-    return shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
-  }
-
-  return 0;
-}
-
 /**
  * Formats an Open-Meteo local ISO timestamp (e.g., "2026-12-26T07:22")
  * without reinterpreting it in the browser's local timezone.

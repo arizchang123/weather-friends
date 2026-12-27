@@ -1,6 +1,5 @@
 import type { FriendMember, SortMode, WeatherSnapshot } from '../types';
 import { cellKeyFor } from './geo';
-import { getLocalMinutesOfDay } from './time';
 
 export interface CityWeatherGroup {
   id: string;
@@ -185,7 +184,6 @@ export function sortCityGroups(
   groups: CityWeatherGroup[],
   weatherByCell: Record<string, WeatherSnapshot>,
   sortMode: SortMode,
-  now: Date,
 ): CityWeatherGroup[] {
   const list = [...groups];
 
@@ -208,14 +206,6 @@ export function sortCityGroups(
       const ta = wa?.tempC ?? 999;
       const tb = wb?.tempC ?? 999;
       if (ta !== tb) return ta - tb;
-    } else if (sortMode === 'localTime') {
-      const ma = wa ? getLocalMinutesOfDay(wa.timezone, wa.utcOffsetSeconds, now) : 9999;
-      const mb = wb ? getLocalMinutesOfDay(wb.timezone, wb.utcOffsetSeconds, now) : 9999;
-      if (ma !== mb) return ma - mb;
-    } else if (sortMode === 'updated') {
-      if (b.latestUpdatedAtMs !== a.latestUpdatedAtMs) {
-        return b.latestUpdatedAtMs - a.latestUpdatedAtMs;
-      }
     }
 
     const shortCmp = a.shortCity.localeCompare(b.shortCity);

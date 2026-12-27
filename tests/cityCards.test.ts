@@ -127,7 +127,7 @@ describe('groupMembersByCity', () => {
     ];
 
     const groups = groupMembersByCity(members, 'self');
-    const sorted = sortCityGroups(groups, {}, 'warmest', new Date('2026-12-26T20:00:00Z'));
+    const sorted = sortCityGroups(groups, {}, 'warmest');
 
     expect(sorted).toHaveLength(3);
     expect(sorted[0].shortCity).toBe('Tokyo');
@@ -153,7 +153,7 @@ describe('groupMembersByCity', () => {
 });
 
 describe('sortCityGroups', () => {
-  test('sorts grouped cities by warmest, coldest, and most recently updated member', () => {
+  test('sorts grouped cities by warmest and coldest', () => {
     const members = [
       makeMember({ uid: 'a', displayName: 'Ariz', city: 'San Francisco, CA', lat: 37.8, lon: -122.4, updatedAtMs: 1_000 }),
       makeMember({ uid: 'b', displayName: 'Cassie', city: 'San Francisco, CA', lat: 37.8, lon: -122.4, updatedAtMs: 9_000 }),
@@ -167,21 +167,15 @@ describe('sortCityGroups', () => {
     };
 
     const groups = groupMembersByCity(members, 'a', weatherByCell);
-    const now = new Date('2026-12-26T20:00:00Z');
 
-    expect(sortCityGroups(groups, weatherByCell, 'warmest', now).map((g) => g.shortCity)).toEqual([
+    expect(sortCityGroups(groups, weatherByCell, 'warmest').map((g) => g.shortCity)).toEqual([
       'Sydney',
       'San Francisco',
       'New York',
     ]);
-    expect(sortCityGroups(groups, weatherByCell, 'coldest', now).map((g) => g.shortCity)).toEqual([
+    expect(sortCityGroups(groups, weatherByCell, 'coldest').map((g) => g.shortCity)).toEqual([
       'New York',
       'San Francisco',
-      'Sydney',
-    ]);
-    expect(sortCityGroups(groups, weatherByCell, 'updated', now).map((g) => g.shortCity)).toEqual([
-      'San Francisco',
-      'New York',
       'Sydney',
     ]);
   });

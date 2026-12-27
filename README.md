@@ -9,7 +9,7 @@ A minimalistic, mobile-first social weather PWA for close friend groups — desi
 - **Privacy-first city-level sync:** Zero background GPS tracking. Foreground geolocation auto-syncs on app open and foreground resume, rounding coordinates to **1 decimal place (~11 km)** on-device *before* reverse geocoding or saving.
 - **Single invite code friend groups:** Create a private group or join via a 6-character invite code or `?join=CODE` share link.
 - **Smart API efficiency:** Friends in the same rounded ~11 km cell are deduplicated before querying **Open-Meteo** in a single batched request, with instant local-cache hydration on open and automatic refresh on app open / foreground resume.
-- **Instant `°F` / `°C` toggle** (defaults to `°F`) and quick sorting (`Warmest`, `Coldest`, `Local time`, `Updated`).
+- **Instant `°F` / `°C` toggle** (defaults to `°F`) and quick sorting (`Warmest`, `Coldest`).
 
 ## Local Development
 
