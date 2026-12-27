@@ -33,19 +33,20 @@ weather-friends/
 │   ├── components/
 │   │   ├── BottomSheet.tsx         # Accessible reusable modal sheet (backdrop click + Escape key close)
 │   │   ├── FriendCard.tsx          # Weather-reactive friend card with expandable details drawer
-│   │   ├── GroupSheet.tsx          # Invite code display/share, join/create group tabs, solo sample toggle, leave group
+│   │   ├── GroupsDrawer.tsx        # Minimalist header-switcher drawer: group list (max 5), create/join group tabs
+│   │   ├── GroupSheet.tsx          # Active group invite code display/share, solo sample toggle, leave group
 │   │   ├── SettingsSheet.tsx       # Minimal settings sheet with temperature unit toggle and sign-out action
 │   │   ├── SignInPrompt.tsx        # Landing Google Sign-In gate when Firebase is configured (+ preview escape hatch)
 │   │   └── WeatherGlyph.tsx        # Maps WeatherIconKey to lucide-react weather icons
 │   └── lib/
 │       ├── firebase.ts             # Conditional Firebase Spark init, Google popup auth, structured Firestore error wrapper
-│       ├── groupStore.ts           # Firestore CRUD, atomic writeBatch group mutations, realtime listeners, invite helpers
+│       ├── groupStore.ts           # Firestore CRUD, atomic writeBatch group mutations (max 5 groups), realtime listeners, invite helpers
 │       ├── weather.ts              # Deduplicated batched Open-Meteo client, 20-min localStorage cache, WMO code mapping
 │       ├── geo.ts                  # 0.1° rounding, cell keys, BigDataCloud/Nominatim reverse geocode, foreground GPS lookup
 │       ├── time.ts                 # Friend local clock, sunrise/sunset, and relative-time formatting
-│       └── demoData.ts             # Sample friend group/members for Preview mode
+│       └── demoData.ts             # Sample friend groups/members for Preview mode
 ├── tests/
-│   └── groupSync.test.ts           # Bun unit tests for server-confirmed group subscription logic and invite formatting
+│   └── groupSync.test.ts           # Bun unit tests for server-confirmed multi-group subscription logic and invite formatting
 ├── .env.example                    # Template for optional VITE_FIREBASE_* variables
 ├── .oxlintrc.json                  # Oxlint config (react, typescript, oxc plugins)
 ├── bun.lock                        # Bun lockfile (used with --frozen-lockfile in CI)
@@ -53,7 +54,7 @@ weather-friends/
 ├── firebase-blueprint.json         # Declarative schema specification of all Firestore entities & paths
 ├── firebase.json                   # Firestore rules/indexes config (hosting block is unused; production uses GitHub Pages)
 ├── firestore.indexes.json          # Composite Firestore indexes (currently empty)
-├── firestore.rules                 # Audited Firestore security rules enforcing membership, schemas, and server timestamps
+├── firestore.rules                 # Audited Firestore security rules enforcing membership, schemas, 5-group cap, and server timestamps
 ├── index.html                      # HTML shell with iOS/Android PWA meta tags, safe-area viewport, Inter font
 ├── package.json                    # Scripts and dependencies
 ├── tsconfig.json                   # TypeScript project references root
@@ -68,18 +69,18 @@ weather-friends/
 
 There is no client-side router or global state library; `src/App.tsx` owns session, group, weather, and sheet state and renders one of five top-level views:
 
-1. **Session loading (`isSessionLoading`):** Waiting for `onAuthStateChanged`, `ensureUserProfile()`, or initial group snapshot.
+1. **Session loading (`isSessionLoading`):** Waiting for `onAuthStateChanged`, `ensureUserProfile()`, or initial active group snapshot.
 2. **Sign-in gate (`showSignInGate`):** Shown when `isFirebaseConfigured` is true and the user is signed out (unless `previewOverride` is enabled). Preserves `?join=CODE` / `?code=CODE` URL parameters.
-3. **Group sync error (`showGroupErrorCard`):** Shown if group listeners fail after automatic backoff retries (`[400ms, 1200ms]`), offering retry or group options.
-4. **Group onboarding (`showJoinPromptCard`):** Signed-in user with `profile.groupId === ''`; opens `GroupSheet` to join via invite code or create a group.
-5. **Weather board (`showBoard`):** Main sorted grid of `FriendCard`s and bottom sheets.
+3. **Group sync error (`showGroupErrorCard`):** Shown if active group listeners fail after automatic backoff retries (`[400ms, 1200ms]`), offering retry or switching groups.
+4. **Group onboarding (`showJoinPromptCard`):** Signed-in user with no groups (`groupIds.length === 0`); opens `GroupsDrawer` to join via invite code or create a group.
+5. **Weather board (`showBoard`):** Main sorted grid of `FriendCard`s, header group switcher trigger (`GroupsDrawer`), invite sheet (`GroupSheet`), and settings sheet.
 
 **Dual runtime modes:**
-- **Preview mode (`isPreviewMode`):** Active automatically when `VITE_FIREBASE_*` vars are unset, or via `"Explore live preview"` from `SignInPrompt`. Uses `DEMO_GROUP` and `createDemoMembers()` with real live Open-Meteo weather; edits to `"You"` persist in `localStorage`.
-- **Live mode (`isLiveSignedIn`):** Uses Google Sign-In (`signInWithPopup`) and live Firestore listeners. If a live group has `<= 1` member, `GroupSheet` offers a `"Preview with sample friends"` toggle (`showSampleWithLive`).
+- **Preview mode (`isPreviewMode`):** Active automatically when `VITE_FIREBASE_*` vars are unset, or via `"Explore live preview"` from `SignInPrompt`. Uses `DEMO_GROUPS` (`Weekend Crew` + `Family`) with real live Open-Meteo weather; edits to `"You"` sync across preview groups and persist in `localStorage`.
+- **Live mode (`isLiveSignedIn`):** Uses Google Sign-In (`signInWithPopup`) and live Firestore listeners. Subscribes to group metadata for up to 5 joined groups (`MAX_GROUPS_PER_USER = 5`) and attaches a single `members` listener strictly to the active group; switching groups updates `localStorage` with 0 Firestore writes. If a live group has `<= 1` member, `GroupSheet` offers a `"Preview with sample friends"` toggle (`showSampleWithLive`).
 
 **Client storage keys:**
-- `localStorage`: `weather_friends_cache_v1` (weather snapshots), `weather_friends_unit_v1` (`'F'` default or `'C'`), `weather_friends_sort_v1` (`warmest` | `coldest`), `weather_friends_demo_self_v1` (preview self edits).
+- `localStorage`: `weather_friends_cache_v1` (weather snapshots), `weather_friends_unit_v1` (`'F'` default or `'C'`), `weather_friends_sort_v1` (`warmest` | `coldest`), `weather_friends_active_group_v1` (last selected active group ID), `weather_friends_demo_self_v1` (preview self edits).
 - `sessionStorage`: `weather_friends_sync_dismissed_v1` (dismissed location prompt banner).
 
 ### 2. Firestore Data Model & Security Rules
@@ -88,15 +89,15 @@ Defined in `firebase-blueprint.json`, enforced in `firestore.rules`, and accesse
 
 | Path | Access | Purpose |
 | :--- | :--- | :--- |
-| `/users/{uid}` | Owner only (`list` denied) | Private user profile (`displayName`, `avatarEmoji`, optional `https://` `photoURL`, active `groupId`, `tempUnit`, `updatedAt`). |
+| `/users/{uid}` | Owner only (`list` denied) | Private user profile (`displayName`, `avatarEmoji`, optional `https://` `photoURL`, `groupIds` array capped at 5 unique IDs, fallback `groupId`, `tempUnit`, `updatedAt`). |
 | `/invites/{code}` | `get` by any signed-in user; `list`/`update` denied; `delete` by group owner | Single-document lookup mapping a 6–8 char uppercase code to `groupId` + `groupName` without allowing group enumeration. |
 | `/groups/{groupId}` | Active group members (`get`); owner (`update` `name` only); `list`/`delete` denied | Group metadata (`name`, immutable `inviteCode`, `createdBy`, `createdAt`). Client `delete` is denied to prevent orphaned-subcollection hijacking. |
 | `/groups/{groupId}/members/{memberUid}` | Active group members (`get`/`list`); self (`create`/`update`); self or owner (`delete`) | Member profile & coarse city location (`city`, `country`, `lat`, `lon`, `locationSource`, immutable `uid`/`role`/`inviteCode`/`joinedAt`, `updatedAt`). |
 
 **Atomic mutations & server-confirmation invariant (critical):**
-- `createFriendGroup`, `joinFriendGroupByCode`, and `leaveFriendGroup` use atomic `writeBatch` commits. `firestore.rules` validates cross-document consistency using `existsAfter()` / `getAfter()` and enforces `updatedAt == request.time` (and `createdAt` / `joinedAt == request.time` on create).
-- Firestore fires local optimistic snapshots (`metadata.hasPendingWrites: true`) on `users/{uid}` *before* the server finishes committing `groups/{groupId}/members/{uid}`. Subscribing to the new group during that window triggers `PERMISSION_DENIED` and permanently kills the listener.
-- **How this is prevented:** `subscribeToUserProfile()` uses `{ includeMetadataChanges: true }`. `App.tsx` gates group/member subscriptions on `confirmedGroupId`, detaches existing group listeners inside `onBeforeCommit`, sets `pendingGroupMutationRef` while a batch is in flight, and passes profile updates through `resolveConfirmedGroupId()` (tested in `tests/groupSync.test.ts`). Preserve this flow whenever modifying group membership logic.
+- `createFriendGroup`, `joinFriendGroupByCode`, and `leaveFriendGroup` use atomic `writeBatch` commits. `firestore.rules` validates cross-document consistency using `existsAfter()` / `getAfter()`, enforces the 5-group cap on both `/users/{uid}` and `/groups/{groupId}/members/{memberUid}`, requires `!existsAfter()` membership cleanup whenever group IDs are removed on `/users/{uid}` update/delete, and enforces `updatedAt == request.time` (and `createdAt` / `joinedAt == request.time` on create).
+- Firestore fires local optimistic snapshots (`metadata.hasPendingWrites: true`) on `users/{uid}` *before* the server finishes committing `groups/{groupId}/members/{uid}`. Subscribing to a newly added group during that window triggers `PERMISSION_DENIED` and permanently kills the listener.
+- **How this is prevented:** `subscribeToUserProfile()` uses `{ includeMetadataChanges: true }`. `App.tsx` gates group/member subscriptions on `confirmedGroupIds`, detaches leaving-group listeners before committing deletes, sets `pendingGroupMutationRef` while a batch is in flight, and passes profile updates through `resolveConfirmedGroupIds()` (tested in `tests/groupSync.test.ts`). Preserve this flow whenever modifying group membership logic.
 
 ### 3. Weather Fetching, Deduplication & Caching (`src/lib/weather.ts`)
 

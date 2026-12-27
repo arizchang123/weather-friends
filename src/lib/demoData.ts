@@ -10,6 +10,16 @@ export const DEMO_GROUP: FriendGroup = {
   createdAtMs: Date.now() - 1000 * 60 * 60 * 24 * 12,
 };
 
+export const DEMO_FAMILY_GROUP: FriendGroup = {
+  id: 'demo-family',
+  name: 'Family',
+  inviteCode: 'FAM2K9',
+  createdBy: DEMO_SELF_UID,
+  createdAtMs: Date.now() - 1000 * 60 * 60 * 24 * 5,
+};
+
+export const DEMO_GROUPS: FriendGroup[] = [DEMO_GROUP, DEMO_FAMILY_GROUP];
+
 export function createDemoMembers(nowMs = Date.now()): FriendMember[] {
   const min = 60 * 1000;
   const hr = 60 * min;
@@ -100,4 +110,77 @@ export function createDemoMembers(nowMs = Date.now()): FriendMember[] {
       updatedAtMs: nowMs - 7 * hr,
     },
   ];
+}
+
+export function createDemoFamilyMembers(nowMs = Date.now()): FriendMember[] {
+  const min = 60 * 1000;
+  const hr = 60 * min;
+
+  return [
+    {
+      uid: DEMO_SELF_UID,
+      displayName: 'You',
+      avatarEmoji: '☀️',
+      role: 'owner',
+      inviteCode: DEMO_FAMILY_GROUP.inviteCode,
+      city: 'San Francisco, CA',
+      country: 'United States',
+      lat: 37.8,
+      lon: -122.4,
+      locationSource: 'manual',
+      joinedAtMs: nowMs - 5 * 24 * hr,
+      updatedAtMs: nowMs - 14 * min,
+    },
+    {
+      uid: 'demo-family-la',
+      displayName: 'Claire',
+      avatarEmoji: '🌸',
+      role: 'member',
+      inviteCode: DEMO_FAMILY_GROUP.inviteCode,
+      city: 'Los Angeles, CA',
+      country: 'United States',
+      lat: 34.1,
+      lon: -118.2,
+      locationSource: 'gps',
+      joinedAtMs: nowMs - 4 * 24 * hr,
+      updatedAtMs: nowMs - 26 * min,
+    },
+    {
+      uid: 'demo-family-hk',
+      displayName: 'Mom',
+      avatarEmoji: '🥟',
+      role: 'member',
+      inviteCode: DEMO_FAMILY_GROUP.inviteCode,
+      city: 'Hong Kong, HK',
+      country: 'Hong Kong',
+      lat: 22.3,
+      lon: 114.2,
+      locationSource: 'gps',
+      joinedAtMs: nowMs - 4 * 24 * hr,
+      updatedAtMs: nowMs - 65 * min,
+    },
+    {
+      uid: 'demo-family-hk2',
+      displayName: 'Dad',
+      avatarEmoji: '🍵',
+      role: 'member',
+      inviteCode: DEMO_FAMILY_GROUP.inviteCode,
+      city: 'Hong Kong, HK',
+      country: 'Hong Kong',
+      lat: 22.3,
+      lon: 114.2,
+      locationSource: 'manual',
+      joinedAtMs: nowMs - 4 * 24 * hr,
+      updatedAtMs: nowMs - 2 * hr,
+    },
+  ];
+}
+
+export function createInitialDemoMembersByGroup(
+  nowMs = Date.now(),
+): Record<string, FriendMember[]> {
+  return {
+    [DEMO_GROUP.id]: createDemoMembers(nowMs),
+    [DEMO_FAMILY_GROUP.id]: createDemoFamilyMembers(nowMs),
+  };
 }

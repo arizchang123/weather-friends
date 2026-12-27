@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "User Profile",
-      "description": "Private preferences and active friend group pointer for a signed-in user.",
+      "description": "Private preferences and friend group memberships (up to 5) for a signed-in user.",
       "type": "object",
       "properties": {
         "uid": {
@@ -27,8 +27,17 @@
         },
         "groupId": {
           "type": "string",
-          "description": "Active friend group document ID (empty string when not in a group).",
+          "description": "Primary/fallback friend group document ID (empty string when not in any group).",
           "maxLength": 64
+        },
+        "groupIds": {
+          "type": "array",
+          "description": "Ordered list of unique friend group document IDs the user belongs to (max 5).",
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
         },
         "tempUnit": {
           "type": "string",
@@ -40,7 +49,7 @@
           "description": "Server timestamp of the last profile update."
         }
       },
-      "required": ["uid", "displayName", "avatarEmoji", "groupId", "tempUnit", "updatedAt"]
+      "required": ["uid", "displayName", "avatarEmoji", "groupId", "groupIds", "tempUnit", "updatedAt"]
     },
     "InviteCode": {
       "title": "Invite Code",

@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   doc,
+  getCountFromServer,
   getDoc,
   onSnapshot,
   serverTimestamp,
@@ -21,6 +22,8 @@ import type {
 } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { roundCoord } from './geo';
+
+export const MAX_GROUPS_PER_USER = 5;
 
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -47,6 +50,45 @@ export function formatInviteCodeDisplay(code: string): string {
     return `${clean.slice(0, 3)}-${clean.slice(3)}`;
   }
   return clean;
+}
+
+/**
+ * Normalizes a user's group membership list (deduped, capped at MAX_GROUPS_PER_USER),
+ * folding in a legacy single `groupId` if the profile hasn't been upgraded to `groupIds` yet.
+ */
+export function normalizeGroupIds(rawGroupIds: unknown, rawGroupId?: unknown): string[] {
+  const ids: string[] = [];
+  if (Array.isArray(rawGroupIds)) {
+    for (const item of rawGroupIds) {
+      if (typeof item === 'string') {
+        const trimmed = item.trim();
+        if (trimmed && !ids.includes(trimmed) && ids.length < MAX_GROUPS_PER_USER) {
+          ids.push(trimmed);
+        }
+      }
+    }
+  }
+  if (typeof rawGroupId === 'string') {
+    const legacy = rawGroupId.trim();
+    if (legacy && !ids.includes(legacy) && ids.length < MAX_GROUPS_PER_USER) {
+      ids.unshift(legacy);
+    }
+  }
+  return ids;
+}
+
+export function resolveActiveGroupId(
+  confirmedGroupIds: string[],
+  preferredGroupId: string,
+  fallbackGroupId = '',
+): string {
+  if (preferredGroupId && confirmedGroupIds.includes(preferredGroupId)) {
+    return preferredGroupId;
+  }
+  if (fallbackGroupId && confirmedGroupIds.includes(fallbackGroupId)) {
+    return fallbackGroupId;
+  }
+  return confirmedGroupIds[0] || '';
 }
 
 function toMillis(value: unknown): number {
@@ -78,12 +120,16 @@ export async function ensureUserProfile(
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const data = snap.data();
+      const rawGroupId = typeof data.groupId === 'string' ? data.groupId.trim() : '';
+      const groupIds = normalizeGroupIds(data.groupIds, rawGroupId);
+      const groupId = groupIds.includes(rawGroupId) ? rawGroupId : groupIds[0] || '';
       return {
         uid: user.uid,
         displayName: String(data.displayName || defaultDisplayName(user)),
         avatarEmoji: String(data.avatarEmoji || '☀️'),
         photoURL: sanitizePhotoUrl(typeof data.photoURL === 'string' ? data.photoURL : ''),
-        groupId: typeof data.groupId === 'string' ? data.groupId : '',
+        groupId,
+        groupIds,
         tempUnit: data.tempUnit === 'C' ? 'C' : 'F',
         updatedAtMs: toMillis(data.updatedAt),
       };
@@ -95,6 +141,7 @@ export async function ensureUserProfile(
       avatarEmoji: '☀️',
       photoURL: sanitizePhotoUrl(user.photoURL),
       groupId: '',
+      groupIds: [],
       tempUnit: fallbackTempUnit,
       updatedAtMs: Date.now(),
     };
@@ -105,6 +152,7 @@ export async function ensureUserProfile(
       avatarEmoji: fresh.avatarEmoji,
       photoURL: fresh.photoURL || '',
       groupId: '',
+      groupIds: [],
       tempUnit: fresh.tempUnit,
       updatedAt: serverTimestamp(),
     });
@@ -125,22 +173,25 @@ export interface GroupMutationOptions {
 }
 
 /**
- * Computes the server-safe group ID to subscribe to when `users/{uid}` updates.
+ * Computes the server-safe list of group IDs to subscribe to when `users/{uid}` updates.
  *
  * Firestore emits local optimistic snapshots (`hasPendingWrites: true`) synchronously
  * as soon as `writeBatch().commit()` starts, before the server commits
- * `groups/{groupId}/members/{uid}`. Subscribing to a new group during that window
+ * `groups/{groupId}/members/{uid}`. Subscribing to a newly added group during that window
  * hits `PERMISSION_DENIED` on the server and permanently terminates the listener.
+ * Conversely, removed groups must be dropped immediately so member deletion does not
+ * trip a `PERMISSION_DENIED` on an active listener.
  */
-export function resolveConfirmedGroupId(
-  currentConfirmedGroupId: string,
-  nextProfileGroupId: string,
+export function resolveConfirmedGroupIds(
+  currentConfirmedGroupIds: string[],
+  nextProfileGroupIds: string[],
   hasPendingWrites: boolean,
-): string {
+): string[] {
+  const normalizedNext = normalizeGroupIds(nextProfileGroupIds);
   if (!hasPendingWrites) {
-    return nextProfileGroupId;
+    return normalizedNext;
   }
-  return nextProfileGroupId === currentConfirmedGroupId ? currentConfirmedGroupId : '';
+  return currentConfirmedGroupIds.filter((id) => normalizedNext.includes(id));
 }
 
 export function subscribeToUserProfile(
@@ -163,13 +214,17 @@ export function subscribeToUserProfile(
         return;
       }
       const data = snap.data();
+      const rawGroupId = typeof data.groupId === 'string' ? data.groupId.trim() : '';
+      const groupIds = normalizeGroupIds(data.groupIds, rawGroupId);
+      const groupId = groupIds.includes(rawGroupId) ? rawGroupId : groupIds[0] || '';
       onProfile(
         {
           uid,
           displayName: String(data.displayName || 'Friend'),
           avatarEmoji: String(data.avatarEmoji || '☀️'),
           photoURL: sanitizePhotoUrl(typeof data.photoURL === 'string' ? data.photoURL : ''),
-          groupId: typeof data.groupId === 'string' ? data.groupId : '',
+          groupId,
+          groupIds,
           tempUnit: data.tempUnit === 'C' ? 'C' : 'F',
           updatedAtMs: toMillis(data.updatedAt),
         },
@@ -191,14 +246,22 @@ export async function createFriendGroup(
   profile: UserProfile,
   rawGroupName: string,
   options?: GroupMutationOptions,
-): Promise<{ groupId: string; groupName: string; inviteCode: string }> {
+): Promise<{ groupId: string; groupName: string; inviteCode: string; groupIds: string[] }> {
   if (!db) throw new Error('Firebase is not configured.');
+
+  const currentGroupIds = normalizeGroupIds(profile.groupIds, profile.groupId);
+  if (currentGroupIds.length >= MAX_GROUPS_PER_USER) {
+    throw new Error(
+      `You can belong to up to ${MAX_GROUPS_PER_USER} groups. Leave a group before creating another.`,
+    );
+  }
 
   const initialLocation = options?.initialLocation;
   const groupName = rawGroupName.trim().slice(0, 40) || 'Weather Friends';
   const groupRef = doc(collection(db, 'groups'));
   const groupId = groupRef.id;
   const inviteCode = generateInviteCode(6);
+  const nextGroupIds = [...currentGroupIds, groupId];
 
   const inviteRef = doc(db, 'invites', inviteCode);
   const memberRef = doc(db, 'groups', groupId, 'members', user.uid);
@@ -215,10 +278,6 @@ export async function createFriendGroup(
   const photoURL = sanitizePhotoUrl(profile.photoURL || user.photoURL);
 
   const batch = writeBatch(db);
-  // Clean up previous group membership atomically when switching groups.
-  if (profile.groupId && profile.groupId !== groupId) {
-    batch.delete(doc(db, 'groups', profile.groupId, 'members', user.uid));
-  }
   batch.set(groupRef, {
     name: groupName,
     inviteCode,
@@ -255,6 +314,7 @@ export async function createFriendGroup(
       avatarEmoji: profile.avatarEmoji.trim().slice(0, 16) || '☀️',
       photoURL,
       groupId,
+      groupIds: nextGroupIds,
       tempUnit: profile.tempUnit,
       updatedAt: serverTimestamp(),
     },
@@ -265,7 +325,7 @@ export async function createFriendGroup(
 
   try {
     await batch.commit();
-    return { groupId, groupName, inviteCode };
+    return { groupId, groupName, inviteCode, groupIds: nextGroupIds };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `groups/${groupId}`);
   }
@@ -276,7 +336,7 @@ export async function joinFriendGroupByCode(
   profile: UserProfile,
   rawCode: string,
   options?: GroupMutationOptions,
-): Promise<{ groupId: string; groupName: string }> {
+): Promise<{ groupId: string; groupName: string; alreadyMember: boolean; groupIds: string[] }> {
   if (!db) throw new Error('Firebase is not configured.');
 
   const initialLocation = options?.initialLocation;
@@ -303,10 +363,18 @@ export async function joinFriendGroupByCode(
     throw new Error('This invite code is no longer valid.');
   }
 
-  if (profile.groupId === groupId) {
-    return { groupId, groupName };
+  const currentGroupIds = normalizeGroupIds(profile.groupIds, profile.groupId);
+  if (currentGroupIds.includes(groupId)) {
+    return { groupId, groupName, alreadyMember: true, groupIds: currentGroupIds };
   }
 
+  if (currentGroupIds.length >= MAX_GROUPS_PER_USER) {
+    throw new Error(
+      `You can belong to up to ${MAX_GROUPS_PER_USER} groups. Leave a group before joining another.`,
+    );
+  }
+
+  const nextGroupIds = [...currentGroupIds, groupId];
   const memberRef = doc(db, 'groups', groupId, 'members', user.uid);
   const userRef = doc(db, 'users', user.uid);
   const hasInitialLoc = Boolean(initialLocation && initialLocation.source !== 'unset');
@@ -320,10 +388,6 @@ export async function joinFriendGroupByCode(
   const photoURL = sanitizePhotoUrl(profile.photoURL || user.photoURL);
 
   const batch = writeBatch(db);
-  // Remove previous group membership atomically so former group access is revoked and rejoin stays clean.
-  if (profile.groupId && profile.groupId !== groupId) {
-    batch.delete(doc(db, 'groups', profile.groupId, 'members', user.uid));
-  }
   batch.set(memberRef, {
     uid: user.uid,
     displayName: profile.displayName.trim().slice(0, 40) || defaultDisplayName(user),
@@ -347,6 +411,7 @@ export async function joinFriendGroupByCode(
       avatarEmoji: profile.avatarEmoji.trim().slice(0, 16) || '☀️',
       photoURL,
       groupId,
+      groupIds: nextGroupIds,
       tempUnit: profile.tempUnit,
       updatedAt: serverTimestamp(),
     },
@@ -357,7 +422,7 @@ export async function joinFriendGroupByCode(
 
   try {
     await batch.commit();
-    return { groupId, groupName };
+    return { groupId, groupName, alreadyMember: false, groupIds: nextGroupIds };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `groups/${groupId}/members/${user.uid}`);
   }
@@ -389,6 +454,44 @@ export async function updateMemberLocation(
   }
 }
 
+export async function updateMemberLocationAcrossGroups(
+  groupIds: string[],
+  uid: string,
+  location: CoarseLocation,
+  source: 'gps' | 'manual',
+): Promise<{ succeeded: string[]; failed: string[] }> {
+  const uniqueIds = normalizeGroupIds(groupIds);
+  if (uniqueIds.length === 0) {
+    return { succeeded: [], failed: [] };
+  }
+
+  const results = await Promise.allSettled(
+    uniqueIds.map((gid) => updateMemberLocation(gid, uid, location, source)),
+  );
+
+  const succeeded: string[] = [];
+  const failed: string[] = [];
+  let firstError: unknown = null;
+
+  results.forEach((result, index) => {
+    const gid = uniqueIds[index];
+    if (result.status === 'fulfilled') {
+      succeeded.push(gid);
+    } else {
+      failed.push(gid);
+      if (firstError === null) {
+        firstError = result.reason;
+      }
+    }
+  });
+
+  if (succeeded.length === 0 && firstError !== null) {
+    throw firstError;
+  }
+
+  return { succeeded, failed };
+}
+
 export async function updateUserTempUnit(uid: string, tempUnit: TempUnit): Promise<void> {
   if (!db) return;
   try {
@@ -401,16 +504,31 @@ export async function updateUserTempUnit(uid: string, tempUnit: TempUnit): Promi
   }
 }
 
-export async function leaveFriendGroup(uid: string, groupId: string): Promise<void> {
+export async function leaveFriendGroup(
+  uid: string,
+  groupId: string,
+  currentGroupIds: string[],
+  currentGroupId = '',
+): Promise<{ remainingGroupIds: string[]; nextGroupId: string }> {
   if (!db) throw new Error('Firebase is not configured.');
+  const remainingGroupIds = normalizeGroupIds(currentGroupIds, currentGroupId).filter(
+    (id) => id !== groupId,
+  );
+  const nextGroupId =
+    currentGroupId && currentGroupId !== groupId && remainingGroupIds.includes(currentGroupId)
+      ? currentGroupId
+      : remainingGroupIds[0] || '';
+
   const batch = writeBatch(db);
   batch.delete(doc(db, 'groups', groupId, 'members', uid));
   batch.update(doc(db, 'users', uid), {
-    groupId: '',
+    groupId: nextGroupId,
+    groupIds: remainingGroupIds,
     updatedAt: serverTimestamp(),
   });
   try {
     await batch.commit();
+    return { remainingGroupIds, nextGroupId };
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `groups/${groupId}/members/${uid}`);
   }
@@ -491,4 +609,33 @@ export function subscribeToMembers(
       }
     },
   );
+}
+
+export async function fetchGroupMemberCount(groupId: string): Promise<number> {
+  if (!db) return 0;
+  const ref = collection(db, 'groups', groupId, 'members');
+  try {
+    const snap = await getCountFromServer(ref);
+    return snap.data().count;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `groups/${groupId}/members`);
+  }
+}
+
+export async function fetchGroupMemberCounts(
+  groupIds: string[],
+): Promise<Record<string, number>> {
+  const uniqueIds = normalizeGroupIds(groupIds);
+  if (!db || uniqueIds.length === 0) return {};
+
+  const results = await Promise.allSettled(
+    uniqueIds.map((gid) => fetchGroupMemberCount(gid)),
+  );
+  const counts: Record<string, number> = {};
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      counts[uniqueIds[index]] = result.value;
+    }
+  });
+  return counts;
 }

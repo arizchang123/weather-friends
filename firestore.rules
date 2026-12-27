@@ -6,7 +6,8 @@ rules_version = '2';
 //     displayName: string (required, 1..40),
 //     avatarEmoji: string (required, 1..16),
 //     photoURL: string (optional, empty or https:// URL, size <= 512),
-//     groupId: string (required, empty or valid group doc ID matching /^[A-Za-z0-9_-]{1,64}$/, verified member on change),
+//     groupId: string (required, empty when groupIds is empty, else in groupIds; legacy docs without groupIds: empty or valid doc ID),
+//     groupIds: list<string> (required on create, cannot be removed once set; 0..5 unique valid doc IDs matching /^[A-Za-z0-9_-]{1,64}$/, verified members on addition and verified member cleanup on removal),
 //     tempUnit: string (required, 'F' or 'C'),
 //     updatedAt: timestamp (required, == request.time)
 // - Collection /invites/{code} (ID: uppercase 6-8 char invite code) ->
@@ -38,15 +39,16 @@ rules_version = '2';
 // Access Matrix:
 // - /users/{uid}:
 //     get: owner only; list: denied;
-//     create: owner only (validated; updatedAt == request.time; groupId empty or verified member via existsAfter);
-//     update: owner only (validated; uid immutable; updatedAt == request.time; groupId empty, unchanged, or verified member via existsAfter);
-//     delete: owner only
+//     create: owner only (validated; groupIds required, 0..5 unique valid doc IDs; updatedAt == request.time; all groupIds verified members via existsAfter);
+//     update: owner only (validated; uid immutable; groupIds cannot be removed once present; updatedAt == request.time;
+//       all added groupIds verified members via existsAfter; all removed groupIds verified deleted from /groups/{gid}/members/{uid} via !existsAfter);
+//     delete: owner only while doc exists and all tracked /groups/{gid}/members/{uid} memberships are cleaned up via !existsAfter
 // - /invites/{code}:
 //     get: any signed-in user (single-code lookup); list: denied (no enumeration);
 //     create: creator of new group or active group owner (validated against getAfter group doc for createdBy, inviteCode, name;
 //       caller must be an active member after batch; createdAt == request.time);
 //     update: denied;
-//     delete: active group owner only
+//     delete: active group owner only (guarded on resource != null)
 // - /groups/{groupId}:
 //     get: active group members only; list: denied;
 //     create: signed-in user setting createdBy == auth.uid, valid doc ID, createdAt == request.time, and atomic owner member creation;
@@ -55,7 +57,8 @@ rules_version = '2';
 // - /groups/{groupId}/members/{memberUid}:
 //     get/list: active group members only;
 //     create: self only with valid groupId, active /invites/{code} pointing to groupId AND matching parent group.inviteCode
-//       verified via getAfter (owner role only for group.createdBy; joinedAt == updatedAt == request.time);
+//       verified via getAfter, atomic tracking in /users/{memberUid}.groupIds (capped at 5) via getAfter
+//       (owner role only for group.createdBy; joinedAt == updatedAt == request.time);
 //     update: self only while parent group exists (displayName, avatarEmoji, photoURL, city, country, lat, lon, locationSource, updatedAt;
 //       uid, role, inviteCode, joinedAt immutable; updatedAt == request.time);
 //     delete: self or active group owner
@@ -97,6 +100,78 @@ service cloud.firestore {
       return code is string && code.matches('^[A-Z0-9]{6,8}$');
     }
 
+    function isValidGroupIdsList(ids) {
+      return ids is list
+        && ids.size() <= 5
+        && ids.toSet().size() == ids.size()
+        && (ids.size() < 1 || isValidDocId(ids[0]))
+        && (ids.size() < 2 || isValidDocId(ids[1]))
+        && (ids.size() < 3 || isValidDocId(ids[2]))
+        && (ids.size() < 4 || isValidDocId(ids[3]))
+        && (ids.size() < 5 || isValidDocId(ids[4]));
+    }
+
+    function areGroupIdsVerifiedOnCreate(ids, uid) {
+      return (ids.size() < 1 || existsAfter(/databases/$(database)/documents/groups/$(ids[0])/members/$(uid)))
+        && (ids.size() < 2 || existsAfter(/databases/$(database)/documents/groups/$(ids[1])/members/$(uid)))
+        && (ids.size() < 3 || existsAfter(/databases/$(database)/documents/groups/$(ids[2])/members/$(uid)))
+        && (ids.size() < 4 || existsAfter(/databases/$(database)/documents/groups/$(ids[3])/members/$(uid)))
+        && (ids.size() < 5 || existsAfter(/databases/$(database)/documents/groups/$(ids[4])/members/$(uid)));
+    }
+
+    function isVerifiedGroupIdOnUpdate(gid, uid) {
+      return gid in resource.data.get('groupIds', [])
+        || gid == resource.data.get('groupId', '')
+        || existsAfter(/databases/$(database)/documents/groups/$(gid)/members/$(uid));
+    }
+
+    function areGroupIdsVerifiedOnUpdate(ids, uid) {
+      return (ids.size() < 1 || isVerifiedGroupIdOnUpdate(ids[0], uid))
+        && (ids.size() < 2 || isVerifiedGroupIdOnUpdate(ids[1], uid))
+        && (ids.size() < 3 || isVerifiedGroupIdOnUpdate(ids[2], uid))
+        && (ids.size() < 4 || isVerifiedGroupIdOnUpdate(ids[3], uid))
+        && (ids.size() < 5 || isVerifiedGroupIdOnUpdate(ids[4], uid));
+    }
+
+    function isOldGroupIdCleanedUp(oldGid, nextIds, uid) {
+      return !(oldGid is string)
+        || oldGid == ''
+        || !isValidDocId(oldGid)
+        || oldGid in nextIds
+        || !existsAfter(/databases/$(database)/documents/groups/$(oldGid)/members/$(uid));
+    }
+
+    function areOldGroupIdsListCleanedUp(oldIds, nextIds, uid) {
+      return !(oldIds is list)
+        || ((oldIds.size() < 1 || isOldGroupIdCleanedUp(oldIds[0], nextIds, uid))
+          && (oldIds.size() < 2 || isOldGroupIdCleanedUp(oldIds[1], nextIds, uid))
+          && (oldIds.size() < 3 || isOldGroupIdCleanedUp(oldIds[2], nextIds, uid))
+          && (oldIds.size() < 4 || isOldGroupIdCleanedUp(oldIds[3], nextIds, uid))
+          && (oldIds.size() < 5 || isOldGroupIdCleanedUp(oldIds[4], nextIds, uid)));
+    }
+
+    function areRemovedGroupIdsCleanedUp(oldData, nextIds, uid) {
+      return isOldGroupIdCleanedUp(oldData.get('groupId', ''), nextIds, uid)
+        && areOldGroupIdsListCleanedUp(oldData.get('groupIds', []), nextIds, uid);
+    }
+
+    function userDataTracksGroup(userData, groupId) {
+      return ('groupIds' in userData
+          && userData.groupIds is list
+          && userData.groupIds.size() <= 5
+          && groupId in userData.groupIds)
+        || (!('groupIds' in userData)
+          && userData.get('groupId', '') == groupId);
+    }
+
+    function userTracksGroupAfter(uid, groupId) {
+      return existsAfter(/databases/$(database)/documents/users/$(uid))
+        && userDataTracksGroup(
+          getAfter(/databases/$(database)/documents/users/$(uid)).data,
+          groupId
+        );
+    }
+
     function isGroupMember(groupId) {
       return isAuthenticated()
         && exists(/databases/$(database)/documents/groups/$(groupId))
@@ -110,7 +185,7 @@ service cloud.firestore {
 
     function isValidUser(data, uid) {
       return hasRequiredFields(data, ['uid', 'displayName', 'avatarEmoji', 'groupId', 'tempUnit', 'updatedAt'])
-        && hasOnlyAllowedFields(data, ['uid', 'displayName', 'avatarEmoji', 'photoURL', 'groupId', 'tempUnit', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['uid', 'displayName', 'avatarEmoji', 'photoURL', 'groupId', 'groupIds', 'tempUnit', 'updatedAt'])
         && data.uid is string
         && data.uid == uid
         && data.uid.size() <= 128
@@ -121,7 +196,14 @@ service cloud.firestore {
         && data.avatarEmoji.size() >= 1
         && data.avatarEmoji.size() <= 16
         && isValidOptionalPhotoUrl(data)
-        && (data.groupId == '' || isValidDocId(data.groupId))
+        && (
+          ('groupIds' in data
+            && isValidGroupIdsList(data.groupIds)
+            && ((data.groupIds.size() == 0 && data.groupId == '')
+              || (data.groupIds.size() > 0 && data.groupId in data.groupIds)))
+          || (!('groupIds' in data)
+            && (data.groupId == '' || isValidDocId(data.groupId)))
+        )
         && (data.tempUnit == 'F' || data.tempUnit == 'C')
         && data.updatedAt is timestamp;
     }
@@ -226,17 +308,31 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isOwner(uid)
         && isValidUser(request.resource.data, uid)
+        && 'groupIds' in request.resource.data
         && request.resource.data.updatedAt == request.time
-        && (request.resource.data.groupId == ''
-          || existsAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)/members/$(uid)));
+        && areGroupIdsVerifiedOnCreate(request.resource.data.groupIds, uid);
       allow update: if isOwner(uid)
         && isValidUser(request.resource.data, uid)
         && areImmutableFieldsUnchanged(['uid'])
         && request.resource.data.updatedAt == request.time
-        && (request.resource.data.groupId == ''
-          || request.resource.data.groupId == resource.data.groupId
-          || existsAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)/members/$(uid)));
-      allow delete: if isOwner(uid);
+        && (!('groupIds' in resource.data) || 'groupIds' in request.resource.data)
+        && (
+          ('groupIds' in request.resource.data
+            && areGroupIdsVerifiedOnUpdate(request.resource.data.groupIds, uid)
+            && areRemovedGroupIdsCleanedUp(resource.data, request.resource.data.groupIds, uid))
+          || (!('groupIds' in request.resource.data)
+            && (
+              (request.resource.data.groupId == ''
+                && areRemovedGroupIdsCleanedUp(resource.data, [], uid))
+              || (request.resource.data.groupId != ''
+                && (request.resource.data.groupId == resource.data.get('groupId', '')
+                  || existsAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)/members/$(uid)))
+                && areRemovedGroupIdsCleanedUp(resource.data, [request.resource.data.groupId], uid))
+            ))
+        );
+      allow delete: if isOwner(uid)
+        && resource != null
+        && areRemovedGroupIdsCleanedUp(resource.data, [], uid);
     }
 
     match /invites/{code} {
@@ -254,7 +350,7 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.inviteCode == code
         && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.name == request.resource.data.groupName;
       allow update: if false;
-      allow delete: if isGroupOwner(resource.data.groupId);
+      allow delete: if resource != null && isGroupOwner(resource.data.groupId);
     }
 
     match /groups/{groupId} {
@@ -282,6 +378,7 @@ service cloud.firestore {
           && existsAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode))
           && getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.groupId == groupId
           && request.resource.data.inviteCode == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.inviteCode
+          && userTracksGroupAfter(memberUid, groupId)
           && (request.resource.data.role == 'member'
             || (request.resource.data.role == 'owner'
               && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.createdBy == request.auth.uid));

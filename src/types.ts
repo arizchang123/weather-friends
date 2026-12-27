@@ -36,6 +36,7 @@ export interface UserProfile {
   avatarEmoji: string;
   photoURL?: string;
   groupId: string;
+  groupIds: string[];
   tempUnit: TempUnit;
   updatedAtMs: number;
 }

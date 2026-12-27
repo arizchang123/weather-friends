@@ -159,6 +159,50 @@ a:focus-visible {
   background: #94a3b8;
 }
 
+.group-switcher-trigger {
+  text-align: left;
+  align-items: flex-start;
+  padding: 4px 10px 4px 6px;
+  margin: -4px 0 -4px -6px;
+  border-radius: 13px;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.group-switcher-trigger:hover {
+  background: var(--bg-surface);
+}
+
+.group-switcher-trigger:active {
+  transform: scale(0.985);
+}
+
+.group-switcher-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.group-switcher-chevron {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.group-switcher-trigger:hover .group-switcher-chevron {
+  background: var(--bg-surface-hover);
+  color: var(--text);
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -1282,6 +1326,109 @@ a:focus-visible {
 .sheet-tab-label {
   position: relative;
   z-index: 1;
+}
+
+/* Minimalist Groups Switcher Drawer */
+.groups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.group-row {
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.group-row:hover {
+  background: var(--bg-surface-hover);
+}
+
+.group-row:active {
+  transform: scale(0.99);
+}
+
+.group-row.active {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+.group-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.group-row-name {
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-row.active .group-row-name {
+  font-weight: 600;
+}
+
+.group-row-meta {
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.group-row-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.groups-limit-note {
+  margin: -2px 0 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sheet-back-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 8px 4px 4px;
+  margin: -4px 0 -4px -4px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.sheet-back-btn:hover {
+  color: var(--text);
+  background: var(--bg-surface);
 }
 
 /* Empty / onboarding card */
