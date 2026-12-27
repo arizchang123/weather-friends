@@ -389,37 +389,6 @@ export async function updateMemberLocation(
   }
 }
 
-export async function updateMemberProfile(
-  uid: string,
-  groupId: string | null,
-  patch: { displayName: string; avatarEmoji: string },
-): Promise<void> {
-  if (!db) throw new Error('Firebase is not configured.');
-
-  const displayName = patch.displayName.trim().slice(0, 40) || 'Friend';
-  const avatarEmoji = patch.avatarEmoji.trim().slice(0, 16) || '☀️';
-
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'users', uid), {
-    displayName,
-    avatarEmoji,
-    updatedAt: serverTimestamp(),
-  });
-  if (groupId) {
-    batch.update(doc(db, 'groups', groupId, 'members', uid), {
-      displayName,
-      avatarEmoji,
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
-  }
-}
-
 export async function updateUserTempUnit(uid: string, tempUnit: TempUnit): Promise<void> {
   if (!db) return;
   try {

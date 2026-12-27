@@ -35,7 +35,7 @@ weather-friends/
 │   │   ├── FriendCard.tsx          # Weather-reactive friend card with expandable details drawer
 │   │   ├── GroupSheet.tsx          # Invite code display/share, join/create group tabs, solo sample toggle, leave group
 │   │   ├── LocationSheet.tsx       # Foreground GPS check-in, debounced city search, and quick-pick cities
-│   │   ├── ProfileSheet.tsx        # Display name, emoji avatar picker, °F/°C toggle, PWA install, sign-in/out
+│   │   ├── SettingsSheet.tsx       # Minimal settings sheet with sign-out action
 │   │   ├── SignInPrompt.tsx        # Landing Google Sign-In gate when Firebase is configured (+ preview escape hatch)
 │   │   └── WeatherGlyph.tsx        # Maps WeatherIconKey to lucide-react weather icons
 │   └── lib/
@@ -44,7 +44,7 @@ weather-friends/
 │       ├── weather.ts              # Deduplicated batched Open-Meteo client, 20-min localStorage cache, WMO code mapping
 │       ├── geo.ts                  # 0.1° rounding, cell keys, Open-Meteo city search, BigDataCloud/Nominatim reverse geocode
 │       ├── time.ts                 # Friend local clock, minutes-of-day sorting, sunrise/sunset and relative-time formatting
-│       └── demoData.ts             # Avatar emoji list and sample friend group/members for Preview mode
+│       └── demoData.ts             # Sample friend group/members for Preview mode
 ├── tests/
 │   └── groupSync.test.ts           # Bun unit tests for server-confirmed group subscription logic and invite formatting
 ├── .env.example                    # Template for optional VITE_FIREBASE_* variables
@@ -95,7 +95,7 @@ Defined in `firebase-blueprint.json`, enforced in `firestore.rules`, and accesse
 | `/groups/{groupId}/members/{memberUid}` | Active group members (`get`/`list`); self (`create`/`update`); self or owner (`delete`) | Member profile & coarse city location (`city`, `country`, `lat`, `lon`, `locationSource`, immutable `uid`/`role`/`inviteCode`/`joinedAt`, `updatedAt`). |
 
 **Atomic mutations & server-confirmation invariant (critical):**
-- `createFriendGroup`, `joinFriendGroupByCode`, `leaveFriendGroup`, and `updateMemberProfile` use atomic `writeBatch` commits. `firestore.rules` validates cross-document consistency using `existsAfter()` / `getAfter()` and enforces `updatedAt == request.time` (and `createdAt` / `joinedAt == request.time` on create).
+- `createFriendGroup`, `joinFriendGroupByCode`, and `leaveFriendGroup` use atomic `writeBatch` commits. `firestore.rules` validates cross-document consistency using `existsAfter()` / `getAfter()` and enforces `updatedAt == request.time` (and `createdAt` / `joinedAt == request.time` on create).
 - Firestore fires local optimistic snapshots (`metadata.hasPendingWrites: true`) on `users/{uid}` *before* the server finishes committing `groups/{groupId}/members/{uid}`. Subscribing to the new group during that window triggers `PERMISSION_DENIED` and permanently kills the listener.
 - **How this is prevented:** `subscribeToUserProfile()` uses `{ includeMetadataChanges: true }`. `App.tsx` gates group/member subscriptions on `confirmedGroupId`, detaches existing group listeners inside `onBeforeCommit`, sets `pendingGroupMutationRef` while a batch is in flight, and passes profile updates through `resolveConfirmedGroupId()` (tested in `tests/groupSync.test.ts`). Preserve this flow whenever modifying group membership logic.
 

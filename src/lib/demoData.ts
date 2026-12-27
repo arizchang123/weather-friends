@@ -1,24 +1,5 @@
 import type { FriendGroup, FriendMember } from '../types';
 
-export const AVATAR_EMOJIS = [
-  '☀️',
-  '🌤️',
-  '🌊',
-  '🌿',
-  '🍵',
-  '🍜',
-  '🚲',
-  '🥐',
-  '🏔️',
-  '🌙',
-  '⚡️',
-  '❄️',
-  '🍊',
-  '🦊',
-  '🐝',
-  '✈️',
-] as const;
-
 export const DEMO_SELF_UID = 'demo-self';
 
 export const DEMO_GROUP: FriendGroup = {

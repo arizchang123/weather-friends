@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Loader2, LogIn, MapPin, Navigation, RefreshCw, UserPlus, X } from 'lucide-react';
+import { Loader2, LogIn, MapPin, Navigation, RefreshCw, Settings, UserPlus, X } from 'lucide-react';
 import type {
   CoarseLocation,
   FriendGroup,
@@ -28,7 +28,6 @@ import {
   subscribeToMembers,
   subscribeToUserProfile,
   updateMemberLocation,
-  updateMemberProfile,
   updateUserTempUnit,
 } from './lib/groupStore';
 import { createDemoMembers, DEMO_GROUP, DEMO_SELF_UID } from './lib/demoData';
@@ -41,7 +40,7 @@ import {
 import { FriendCard } from './components/FriendCard';
 import { LocationSheet } from './components/LocationSheet';
 import { GroupSheet } from './components/GroupSheet';
-import { ProfileSheet } from './components/ProfileSheet';
+import { SettingsSheet } from './components/SettingsSheet';
 import { SignInPrompt } from './components/SignInPrompt';
 
 const UNIT_STORAGE_KEY = 'weather_friends_unit_v1';
@@ -51,11 +50,6 @@ const SYNC_DISMISSED_KEY = 'weather_friends_sync_dismissed_v1';
 const GROUP_SYNC_RETRY_DELAYS_MS = [400, 1200] as const;
 const RESUME_SYNC_COOLDOWN_MS = 60 * 1000;
 const SAME_CITY_TOUCH_MS = 10 * 60 * 1000;
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
 
 const SORT_OPTIONS: Array<{ id: SortMode; label: string }> = [
   { id: 'warmest', label: 'Warmest' },
@@ -204,7 +198,7 @@ export function App() {
   const [groupSheetOpen, setGroupSheetOpen] = useState<boolean>(() =>
     Boolean(readInviteCodeFromUrl() && !isFirebaseConfigured),
   );
-  const [profileSheetOpen, setProfileSheetOpen] = useState(false);
+  const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
   const [syncPromptDismissed, setSyncPromptDismissed] = useState<boolean>(() => {
     try {
       return window.sessionStorage.getItem(SYNC_DISMISSED_KEY) === '1';
@@ -215,18 +209,6 @@ export function App() {
   const [quickLocating, setQuickLocating] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-
-  // PWA install state
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const isStandalonePwa = useMemo(() => {
-    const mq = window.matchMedia?.('(display-mode: standalone)')?.matches;
-    const iosStandalone = (window.navigator as Navigator & { standalone?: boolean }).standalone;
-    return Boolean(mq || iosStandalone);
-  }, []);
-  const isIosSafari = useMemo(() => {
-    const ua = window.navigator.userAgent;
-    return /iPhone|iPad|iPod/i.test(ua) && /Safari/i.test(ua) && !/CriOS|FxiOS/i.test(ua);
-  }, []);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -264,16 +246,6 @@ export function App() {
       setLiveGroupState({ groupId: '', group: null, error: null });
       setGroupSyncAttempt((n) => n + 1);
     }
-  }, []);
-
-  // Capture Android/Desktop install prompt
-  useEffect(() => {
-    const handler = (event: Event) => {
-      event.preventDefault();
-      setInstallPrompt(event as BeforeInstallPromptEvent);
-    };
-    window.addEventListener('beforeinstallprompt', handler);
-    return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
   // Automatically re-sync when the app/PWA returns to foreground, restores from bfcache, or reconnects
@@ -860,33 +832,6 @@ export function App() {
     }
   };
 
-  const handleSaveProfile = async (patch: { displayName: string; avatarEmoji: string }) => {
-    if (isPreviewMode) {
-      setDemoMembers((prev) =>
-        prev.map((member) => {
-          if (member.uid !== DEMO_SELF_UID) return member;
-          const next = {
-            ...member,
-            displayName: patch.displayName,
-            avatarEmoji: patch.avatarEmoji,
-          };
-          try {
-            window.localStorage.setItem(DEMO_SELF_STORAGE_KEY, JSON.stringify(next));
-          } catch {
-            // ignore
-          }
-          return next;
-        }),
-      );
-      notify('Profile updated');
-      return;
-    }
-
-    if (!user) return;
-    await updateMemberProfile(user.uid, activeGroupId || null, patch);
-    notify('Profile updated');
-  };
-
   const handleSignIn = async () => {
     const outcome = await signInWithGoogle();
     if (outcome.user) {
@@ -1001,13 +946,6 @@ export function App() {
     setGroupSyncAttempt((n) => n + 1);
   };
 
-  const handleInstallPwa = async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    await installPrompt.userChoice;
-    setInstallPrompt(null);
-  };
-
   const liveGeoFallbackPrompt = Boolean(
     isLiveSignedIn &&
       Boolean(activeGroup) &&
@@ -1104,13 +1042,13 @@ export function App() {
 
                 <button
                   type="button"
-                  id="btn-open-profile"
-                  className="avatar-btn"
-                  onClick={() => setProfileSheetOpen(true)}
-                  aria-label="Your profile and settings"
-                  title="Profile"
+                  id="btn-open-settings"
+                  className="icon-btn"
+                  onClick={() => setSettingsSheetOpen(true)}
+                  aria-label="Settings"
+                  title="Settings"
                 >
-                  {selfMember?.avatarEmoji || profile?.avatarEmoji || '☀️'}
+                  <Settings size={16} />
                 </button>
               </>
             )}
@@ -1368,20 +1306,11 @@ export function App() {
         onNotify={notify}
       />
 
-      <ProfileSheet
-        open={profileSheetOpen}
-        onClose={() => setProfileSheetOpen(false)}
-        displayName={selfMember?.displayName || profile?.displayName || 'You'}
-        avatarEmoji={selfMember?.avatarEmoji || profile?.avatarEmoji || '☀️'}
-        tempUnit={unit}
+      <SettingsSheet
+        open={settingsSheetOpen}
+        onClose={() => setSettingsSheetOpen(false)}
         isSignedIn={isLiveSignedIn}
         userEmail={user?.email}
-        canInstallPwa={Boolean(installPrompt)}
-        isIosSafari={isIosSafari}
-        isStandalonePwa={isStandalonePwa}
-        onSaveProfile={handleSaveProfile}
-        onChangeUnit={handleChangeUnit}
-        onSignIn={handleSignIn}
         onSignOut={async () => {
           detachGroupListeners();
           detachProfileListener();
@@ -1390,7 +1319,6 @@ export function App() {
           await signOutUser();
           notify('Signed out');
         }}
-        onInstallPwa={handleInstallPwa}
       />
     </div>
   );
