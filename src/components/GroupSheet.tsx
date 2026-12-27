@@ -1,9 +1,21 @@
 import { useState } from 'react';
-import { Check, Copy, ExternalLink, Loader2, LogOut, Share2, Users } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  Copy,
+  ExternalLink,
+  Loader2,
+  LogOut,
+  Share2,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import type { FriendGroup } from '../types';
 import { getStandaloneUrl, isFirebaseConfigured } from '../lib/firebase';
 import { formatInviteCodeDisplay } from '../lib/groupStore';
 import { BottomSheet } from './BottomSheet';
+
+type GroupSheetView = 'main' | 'confirm-delete';
 
 interface GroupSheetProps {
   open: boolean;
@@ -11,13 +23,29 @@ interface GroupSheetProps {
   isPreviewMode: boolean;
   isSignedIn: boolean;
   activeGroup: FriendGroup | null;
+  isGroupOwner: boolean;
   memberCount: number;
   pendingJoinCode: string;
   showSampleWithLive: boolean;
   onToggleSampleWithLive: (next: boolean) => void;
   onSignIn: () => Promise<{ needsStandaloneBrowser?: boolean; errorMessage?: string }>;
   onLeaveGroup: () => Promise<void>;
+  onDeleteGroup: () => Promise<void>;
   onNotify: (message: string) => void;
+}
+
+interface GroupSheetBodyProps extends Omit<GroupSheetProps, 'open'> {
+  view: GroupSheetView;
+  onChangeView: (view: GroupSheetView) => void;
+}
+
+function formatGroupActionError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const trimmed = err.message.trim();
+  if (!trimmed || trimmed.startsWith('{')) {
+    return fallback;
+  }
+  return trimmed;
 }
 
 function GroupSheetBody({
@@ -25,18 +53,24 @@ function GroupSheetBody({
   isPreviewMode,
   isSignedIn,
   activeGroup,
+  isGroupOwner,
   memberCount,
   pendingJoinCode,
   showSampleWithLive,
   onToggleSampleWithLive,
   onSignIn,
   onLeaveGroup,
+  onDeleteGroup,
   onNotify,
-}: Omit<GroupSheetProps, 'open'>) {
+  view,
+  onChangeView,
+}: GroupSheetBodyProps) {
   const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'signin' | 'leave' | 'delete' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsStandalone, setNeedsStandalone] = useState(false);
+
+  const busy = busyAction !== null;
 
   const inviteUrl = activeGroup
     ? `${window.location.origin}${window.location.pathname}?join=${activeGroup.inviteCode}`
@@ -78,7 +112,7 @@ function GroupSheetBody({
   };
 
   const handleSignInClick = async () => {
-    setBusy(true);
+    setBusyAction('signin');
     setError(null);
     try {
       const outcome = await onSignIn();
@@ -89,22 +123,151 @@ function GroupSheetBody({
         setError(outcome.errorMessage);
       }
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const handleLeave = async () => {
-    setBusy(true);
+    setBusyAction('leave');
     setError(null);
     try {
       await onLeaveGroup();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not leave group.');
+      setError(formatGroupActionError(err, 'Could not leave group. Please try again.'));
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
+
+  const handleConfirmDelete = async () => {
+    if (!activeGroup || !isGroupOwner) return;
+    setBusyAction('delete');
+    setError(null);
+    try {
+      await onDeleteGroup();
+      onClose();
+    } catch (err) {
+      setError(formatGroupActionError(err, 'Could not delete group. Please try again.'));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const renderGroupExitActions = () => {
+    if (!activeGroup) return null;
+    if (isGroupOwner) {
+      return (
+        <>
+          {memberCount > 1 && (
+            <button
+              type="button"
+              id="btn-leave-group"
+              className="action-btn secondary"
+              onClick={handleLeave}
+              disabled={busy}
+            >
+              {busyAction === 'leave' ? (
+                <Loader2 size={15} className="spin" />
+              ) : (
+                <LogOut size={15} />
+              )}
+              <span>{busyAction === 'leave' ? 'Leaving…' : 'Leave group'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            id="btn-delete-group"
+            className="action-btn danger"
+            onClick={() => {
+              setError(null);
+              onChangeView('confirm-delete');
+            }}
+            disabled={busy}
+          >
+            <Trash2 size={15} />
+            <span>Delete group</span>
+          </button>
+        </>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        id="btn-leave-group"
+        className="action-btn danger"
+        onClick={handleLeave}
+        disabled={busy}
+      >
+        {busyAction === 'leave' ? <Loader2 size={15} className="spin" /> : <LogOut size={15} />}
+        <span>{busyAction === 'leave' ? 'Leaving…' : 'Leave group'}</span>
+      </button>
+    );
+  };
+
+  if (view === 'confirm-delete' && activeGroup && isGroupOwner) {
+    return (
+      <div className="sheet-stack">
+        <button
+          type="button"
+          className="sheet-back-btn"
+          onClick={() => {
+            setError(null);
+            onChangeView('main');
+          }}
+          disabled={busy}
+        >
+          <ChevronLeft size={15} aria-hidden="true" />
+          <span>Back</span>
+        </button>
+
+        <div className="danger-confirm-box" role="region" aria-label="Confirm group deletion">
+          <p className="danger-confirm-title">Delete “{activeGroup.name}”?</p>
+          <p className="danger-confirm-copy">
+            {memberCount > 1
+              ? `This permanently deletes the group, disables invite code ${formatInviteCodeDisplay(activeGroup.inviteCode)}, and removes all ${memberCount} friends from it. This can’t be undone.`
+              : `This permanently deletes the group and disables invite code ${formatInviteCodeDisplay(activeGroup.inviteCode)}. This can’t be undone.`}
+          </p>
+        </div>
+
+        <div className="btn-row">
+          <button
+            type="button"
+            id="btn-cancel-delete-group"
+            className="action-btn secondary"
+            onClick={() => {
+              setError(null);
+              onChangeView('main');
+            }}
+            disabled={busy}
+          >
+            <span>Cancel</span>
+          </button>
+          <button
+            type="button"
+            id="btn-confirm-delete-group"
+            className="action-btn danger-solid"
+            onClick={handleConfirmDelete}
+            disabled={busy}
+          >
+            {busyAction === 'delete' ? (
+              <Loader2 size={15} className="spin" />
+            ) : (
+              <Trash2 size={15} />
+            )}
+            <span>{busyAction === 'delete' ? 'Deleting…' : 'Delete group'}</span>
+          </button>
+        </div>
+
+        {error && (
+          <div className="sheet-error" role="alert">
+            {error}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="sheet-stack">
@@ -133,7 +296,11 @@ function GroupSheetBody({
                 onClick={handleSignInClick}
                 disabled={busy}
               >
-                {busy ? <Loader2 size={16} className="spin" /> : <Users size={16} />}
+                {busyAction === 'signin' ? (
+                  <Loader2 size={16} className="spin" />
+                ) : (
+                  <Users size={16} />
+                )}
                 <span>Sign in with Google</span>
               </button>
               {needsStandalone && (
@@ -160,17 +327,7 @@ function GroupSheetBody({
                   <span>Share link</span>
                 </button>
               </div>
-              {activeGroup && (
-                <button
-                  type="button"
-                  className="action-btn danger"
-                  onClick={handleLeave}
-                  disabled={busy}
-                >
-                  <LogOut size={15} />
-                  <span>Leave group</span>
-                </button>
-              )}
+              {renderGroupExitActions()}
               <p className="sheet-note">
                 You’re viewing a live-weather preview board. Once your private group sync keys are
                 added to the deployment, friends sign in and share cities using one invite code.
@@ -226,15 +383,7 @@ function GroupSheetBody({
             </label>
           )}
 
-          <button
-            type="button"
-            className="action-btn danger"
-            onClick={handleLeave}
-            disabled={busy}
-          >
-            <LogOut size={15} />
-            <span>Leave group</span>
-          </button>
+          {renderGroupExitActions()}
         </>
       )}
 
@@ -248,12 +397,33 @@ function GroupSheetBody({
 }
 
 export function GroupSheet(props: GroupSheetProps) {
-  const { open, onClose, activeGroup } = props;
-  const title = activeGroup?.name || 'Invite friends';
+  const { open, onClose, activeGroup, isGroupOwner } = props;
+  const [confirmGroupId, setConfirmGroupId] = useState<string | null>(null);
+
+  const handleClose = () => {
+    setConfirmGroupId(null);
+    onClose();
+  };
+
+  const view: GroupSheetView =
+    open && isGroupOwner && activeGroup && confirmGroupId === activeGroup.id
+      ? 'confirm-delete'
+      : 'main';
+
+  const title = view === 'confirm-delete' ? 'Delete group' : activeGroup?.name || 'Invite friends';
 
   return (
-    <BottomSheet open={open} title={title} onClose={onClose}>
-      {open && <GroupSheetBody {...props} />}
+    <BottomSheet open={open} title={title} onClose={handleClose}>
+      {open && (
+        <GroupSheetBody
+          {...props}
+          onClose={handleClose}
+          view={view}
+          onChangeView={(nextView) =>
+            setConfirmGroupId(nextView === 'confirm-delete' && activeGroup ? activeGroup.id : null)
+          }
+        />
+      )}
     </BottomSheet>
   );
 }

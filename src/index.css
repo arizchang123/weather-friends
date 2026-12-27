@@ -1261,6 +1261,40 @@ a:focus-visible {
   background: rgba(239, 68, 68, 0.08);
 }
 
+.action-btn.danger-solid {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.action-btn.danger-solid:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.danger-confirm-box {
+  padding: 14px 15px;
+  border-radius: 14px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.danger-confirm-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.danger-confirm-copy {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
 .action-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;

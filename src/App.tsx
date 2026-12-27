@@ -31,6 +31,7 @@ import {
 } from './lib/geo';
 import {
   createFriendGroup,
+  deleteFriendGroup,
   ensureUserProfile,
   fetchGroupMemberCounts,
   formatInviteCodeDisplay,
@@ -39,6 +40,7 @@ import {
   leaveFriendGroup,
   MAX_GROUPS_PER_USER,
   normalizeInviteCode,
+  pruneDeletedGroups,
   resolveActiveGroupId,
   resolveConfirmedGroupIds,
   subscribeToGroup,
@@ -204,6 +206,22 @@ function areStringArraysEqual(a: string[], b: string[]): boolean {
   return true;
 }
 
+function omitKeys<T>(record: Record<string, T>, keys: string[]): Record<string, T> {
+  let changed = false;
+  for (const key of keys) {
+    if (key in record) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return record;
+  const next = { ...record };
+  for (const key of keys) {
+    delete next[key];
+  }
+  return next;
+}
+
 export function App() {
   const [unit, setUnit] = useState<TempUnit>(loadSavedUnit);
   const [sortMode, setSortMode] = useState<SortMode>(loadSavedSort);
@@ -219,6 +237,7 @@ export function App() {
   const [liveGroupsById, setLiveGroupsById] = useState<Record<string, FriendGroup>>({});
   const [liveGroupErrorsById, setLiveGroupErrorsById] = useState<Record<string, string>>({});
   const [liveGroupLoadedIds, setLiveGroupLoadedIds] = useState<Record<string, true>>({});
+  const [deletedLiveGroupsById, setDeletedLiveGroupsById] = useState<Record<string, string>>({});
   const [liveMembersByGroupId, setLiveMembersByGroupId] = useState<Record<string, FriendMember[]>>(
     {},
   );
@@ -226,12 +245,14 @@ export function App() {
     Record<string, number>
   >({});
   const [groupSyncAttempt, setGroupSyncAttempt] = useState(0);
+  const [isGroupMutating, setIsGroupMutating] = useState(false);
   const [showSampleWithLive, setShowSampleWithLive] = useState(false);
 
   const activeProfileUnsubRef = useRef<(() => void) | null>(null);
   const activeGroupUnsubsRef = useRef<Map<string, () => void>>(new Map());
   const activeMembersUnsubRef = useRef<(() => void) | null>(null);
   const pendingGroupMutationRef = useRef(false);
+  const pruningDeletedGroupsRef = useRef(false);
 
   // Preview state (used automatically when Firebase is unconfigured, or on explicit preview opt-in)
   const [previewOverride, setPreviewOverride] = useState(false);
@@ -404,6 +425,8 @@ export function App() {
       detachAllGroupListeners();
       detachMembersListener();
       pendingGroupMutationRef.current = false;
+      pruningDeletedGroupsRef.current = false;
+      setIsGroupMutating(false);
       currentAuthUid = nextUser?.uid ?? '';
       setUser(nextUser);
 
@@ -415,6 +438,7 @@ export function App() {
         setLiveGroupsById({});
         setLiveGroupErrorsById({});
         setLiveGroupLoadedIds({});
+        setDeletedLiveGroupsById({});
         setLiveMembersByGroupId({});
         setLiveMemberCountsByGroupId({});
         attemptedLocationKeyRef.current = '';
@@ -513,21 +537,26 @@ export function App() {
           (group) => {
             if (cancelled) return;
             retryCount = 0;
+            if (group?.deletedAtMs) {
+              cleanupGroup();
+              activeGroupUnsubsRef.current.delete(gid);
+              if (activeGroupIdRef.current === gid) {
+                detachMembersListener();
+              }
+              setDeletedLiveGroupsById((prev) =>
+                prev[gid] === group.name ? prev : { ...prev, [gid]: group.name },
+              );
+              setLiveGroupsById((prev) => omitKeys(prev, [gid]));
+              setLiveGroupErrorsById((prev) => omitKeys(prev, [gid]));
+              return;
+            }
             setLiveGroupsById((prev) => {
               if (group) {
                 return { ...prev, [gid]: group };
               }
-              if (!(gid in prev)) return prev;
-              const next = { ...prev };
-              delete next[gid];
-              return next;
+              return omitKeys(prev, [gid]);
             });
-            setLiveGroupErrorsById((prev) => {
-              if (!(gid in prev)) return prev;
-              const next = { ...prev };
-              delete next[gid];
-              return next;
-            });
+            setLiveGroupErrorsById((prev) => omitKeys(prev, [gid]));
             setLiveGroupLoadedIds((prev) => (prev[gid] ? prev : { ...prev, [gid]: true }));
             if (
               group &&
@@ -577,12 +606,105 @@ export function App() {
       cancelled = true;
       detachAllGroupListeners();
     };
-  }, [user, confirmedGroupIdsKey, groupSyncAttempt, detachAllGroupListeners, notify]);
+  }, [
+    user,
+    confirmedGroupIdsKey,
+    groupSyncAttempt,
+    detachAllGroupListeners,
+    detachMembersListener,
+    notify,
+  ]);
+
+  const isActiveGroupDeleted = Boolean(activeGroupId && deletedLiveGroupsById[activeGroupId]);
+
+  const pendingDeletedGroupIds = useMemo(
+    () => confirmedGroupIds.filter((id) => Boolean(deletedLiveGroupsById[id])),
+    [confirmedGroupIds, deletedLiveGroupsById],
+  );
+  const pendingDeletedGroupIdsKey = pendingDeletedGroupIds.join('|');
+
+  // Automatically remove owner-deleted groups from this user's profile so stale slots clear cleanly
+  useEffect(() => {
+    if (!user || !pendingDeletedGroupIdsKey) return;
+    if (isGroupMutating || pendingGroupMutationRef.current || pruningDeletedGroupsRef.current) {
+      return;
+    }
+
+    const deletedIds = pendingDeletedGroupIdsKey.split('|').filter(Boolean);
+    if (deletedIds.length === 0) return;
+
+    const deletedNames = deletedIds
+      .map((id) => deletedLiveGroupsById[id])
+      .filter((name): name is string => Boolean(name));
+    const previousConfirmedIds = confirmedGroupIdsRef.current;
+    const activeWasDeleted = deletedIds.includes(activeGroupIdRef.current);
+
+    pruningDeletedGroupsRef.current = true;
+    pendingGroupMutationRef.current = true;
+    for (const gid of deletedIds) {
+      detachGroupListener(gid);
+    }
+    if (activeWasDeleted) {
+      detachMembersListener();
+      setGroupSheetOpen(false);
+    }
+
+    void pruneDeletedGroups(user.uid, deletedIds, previousConfirmedIds, profile?.groupId || '')
+      .then((result) => {
+        setLiveGroupsById((prev) => omitKeys(prev, deletedIds));
+        setLiveGroupErrorsById((prev) => omitKeys(prev, deletedIds));
+        setLiveGroupLoadedIds((prev) => omitKeys(prev, deletedIds));
+        setLiveMembersByGroupId((prev) => omitKeys(prev, deletedIds));
+        setLiveMemberCountsByGroupId((prev) => omitKeys(prev, deletedIds));
+        setDeletedLiveGroupsById((prev) => omitKeys(prev, deletedIds));
+        setConfirmedGroupIds(result.remainingGroupIds);
+        if (activeWasDeleted) {
+          setSelectedGroupId(result.nextGroupId);
+          saveActiveGroupId(result.nextGroupId);
+          setShowSampleWithLive(false);
+        }
+        if (deletedNames.length === 1) {
+          notify(`${deletedNames[0]} was deleted by its owner`);
+        } else if (deletedNames.length > 1) {
+          notify(`${deletedNames.length} groups were deleted by their owners`);
+        }
+      })
+      .catch(() => {
+        setDeletedLiveGroupsById((prev) => omitKeys(prev, deletedIds));
+        setLiveGroupErrorsById((prev) => {
+          const next = { ...prev };
+          for (const gid of deletedIds) {
+            next[gid] = 'This group was deleted, but we could not finish removing it.';
+          }
+          return next;
+        });
+        setLiveGroupLoadedIds((prev) => {
+          const next = { ...prev };
+          for (const gid of deletedIds) {
+            next[gid] = true;
+          }
+          return next;
+        });
+      })
+      .finally(() => {
+        pruningDeletedGroupsRef.current = false;
+        pendingGroupMutationRef.current = false;
+      });
+  }, [
+    user,
+    pendingDeletedGroupIdsKey,
+    deletedLiveGroupsById,
+    isGroupMutating,
+    profile?.groupId,
+    detachGroupListener,
+    detachMembersListener,
+    notify,
+  ]);
 
   // Members realtime listener (strictly for the currently active group to keep Spark reads minimal)
   useEffect(() => {
     detachMembersListener();
-    if (!user || !activeGroupId) return;
+    if (!user || !activeGroupId || isActiveGroupDeleted) return;
 
     let cancelled = false;
     let membersRetryTimer: number | null = null;
@@ -639,7 +761,7 @@ export function App() {
       }
       cleanup();
     };
-  }, [user, activeGroupId, groupSyncAttempt, detachMembersListener, notify]);
+  }, [user, activeGroupId, isActiveGroupDeleted, groupSyncAttempt, detachMembersListener, notify]);
 
   const liveGroups = useMemo<FriendGroup[]>(
     () =>
@@ -659,7 +781,10 @@ export function App() {
   const isLiveSignedIn = Boolean(isFirebaseConfigured && user);
   const isProfileLoading = Boolean(isLiveSignedIn && profileLoadedForUid !== user?.uid);
   const isGroupLoading = Boolean(
-    isLiveSignedIn && !isProfileLoading && activeGroupId && !liveGroupLoadedIds[activeGroupId],
+    isLiveSignedIn &&
+      !isProfileLoading &&
+      activeGroupId &&
+      (!liveGroupLoadedIds[activeGroupId] || isActiveGroupDeleted),
   );
   const allConfirmedGroupsLoaded = useMemo(
     () => confirmedGroupIds.every((id) => Boolean(liveGroupLoadedIds[id])),
@@ -1143,9 +1268,11 @@ export function App() {
         initialLocation: currentInitialLocation,
         onBeforeCommit: () => {
           pendingGroupMutationRef.current = true;
+          setIsGroupMutating(true);
         },
       });
       pendingGroupMutationRef.current = false;
+      setIsGroupMutating(false);
       const createdGroup: FriendGroup = {
         id: created.groupId,
         name: created.groupName,
@@ -1166,6 +1293,7 @@ export function App() {
       notify(`Group created · Code ${formatInviteCodeDisplay(created.inviteCode)}`);
     } catch (error) {
       pendingGroupMutationRef.current = false;
+      setIsGroupMutating(false);
       throw error;
     }
   };
@@ -1188,9 +1316,11 @@ export function App() {
         initialLocation: currentInitialLocation,
         onBeforeCommit: () => {
           pendingGroupMutationRef.current = true;
+          setIsGroupMutating(true);
         },
       });
       pendingGroupMutationRef.current = false;
+      setIsGroupMutating(false);
       setConfirmedGroupIds(joined.groupIds);
       setSelectedGroupId(joined.groupId);
       saveActiveGroupId(joined.groupId);
@@ -1201,6 +1331,7 @@ export function App() {
       notify(joined.alreadyMember ? `Switched to ${joined.groupName}` : `Joined ${joined.groupName}`);
     } catch (error) {
       pendingGroupMutationRef.current = false;
+      setIsGroupMutating(false);
       throw error;
     }
   };
@@ -1212,11 +1343,7 @@ export function App() {
       const leavingName = demoActiveGroup.name;
       const remaining = demoGroups.filter((g) => g.id !== leavingId);
       setDemoGroups(remaining);
-      setDemoMembersByGroup((prev) => {
-        const next = { ...prev };
-        delete next[leavingId];
-        return next;
-      });
+      setDemoMembersByGroup((prev) => omitKeys(prev, [leavingId]));
       setDemoActiveGroupId(remaining[0]?.id ?? '');
       notify(`Left ${leavingName}`);
       return;
@@ -1228,6 +1355,7 @@ export function App() {
     const previousConfirmedIds = confirmedGroupIds;
 
     pendingGroupMutationRef.current = true;
+    setIsGroupMutating(true);
     detachMembersListener();
     detachGroupListener(targetGroupId);
     setConfirmedGroupIds((prev) => prev.filter((id) => id !== targetGroupId));
@@ -1240,31 +1368,13 @@ export function App() {
         profile?.groupId || '',
       );
       pendingGroupMutationRef.current = false;
-      setLiveGroupsById((prev) => {
-        const next = { ...prev };
-        delete next[targetGroupId];
-        return next;
-      });
-      setLiveGroupErrorsById((prev) => {
-        const next = { ...prev };
-        delete next[targetGroupId];
-        return next;
-      });
-      setLiveGroupLoadedIds((prev) => {
-        const next = { ...prev };
-        delete next[targetGroupId];
-        return next;
-      });
-      setLiveMembersByGroupId((prev) => {
-        const next = { ...prev };
-        delete next[targetGroupId];
-        return next;
-      });
-      setLiveMemberCountsByGroupId((prev) => {
-        const next = { ...prev };
-        delete next[targetGroupId];
-        return next;
-      });
+      setIsGroupMutating(false);
+      setLiveGroupsById((prev) => omitKeys(prev, [targetGroupId]));
+      setLiveGroupErrorsById((prev) => omitKeys(prev, [targetGroupId]));
+      setLiveGroupLoadedIds((prev) => omitKeys(prev, [targetGroupId]));
+      setLiveMembersByGroupId((prev) => omitKeys(prev, [targetGroupId]));
+      setLiveMemberCountsByGroupId((prev) => omitKeys(prev, [targetGroupId]));
+      setDeletedLiveGroupsById((prev) => omitKeys(prev, [targetGroupId]));
       setConfirmedGroupIds(result.remainingGroupIds);
       setSelectedGroupId(result.nextGroupId);
       saveActiveGroupId(result.nextGroupId);
@@ -1272,6 +1382,60 @@ export function App() {
       notify(`Left ${leavingName}`);
     } catch (error) {
       pendingGroupMutationRef.current = false;
+      setIsGroupMutating(false);
+      setConfirmedGroupIds(previousConfirmedIds);
+      setGroupSyncAttempt((n) => n + 1);
+      throw error;
+    }
+  };
+
+  const handleDeleteGroup = async () => {
+    if (isPreviewMode && !isFirebaseConfigured) {
+      if (!demoActiveGroup || demoActiveGroup.createdBy !== DEMO_SELF_UID) return;
+      const deletingId = demoActiveGroup.id;
+      const deletingName = demoActiveGroup.name;
+      const remaining = demoGroups.filter((g) => g.id !== deletingId);
+      setDemoGroups(remaining);
+      setDemoMembersByGroup((prev) => omitKeys(prev, [deletingId]));
+      setDemoActiveGroupId(remaining[0]?.id ?? '');
+      notify(`Deleted ${deletingName}`);
+      return;
+    }
+
+    if (!user || !activeGroup || activeGroup.createdBy !== user.uid) return;
+    const targetGroup = activeGroup;
+    const targetGroupId = targetGroup.id;
+    const previousConfirmedIds = confirmedGroupIds;
+
+    pendingGroupMutationRef.current = true;
+    setIsGroupMutating(true);
+    detachMembersListener();
+    detachGroupListener(targetGroupId);
+    setConfirmedGroupIds((prev) => prev.filter((id) => id !== targetGroupId));
+
+    try {
+      const result = await deleteFriendGroup(
+        user.uid,
+        targetGroup,
+        previousConfirmedIds,
+        profile?.groupId || '',
+      );
+      pendingGroupMutationRef.current = false;
+      setIsGroupMutating(false);
+      setLiveGroupsById((prev) => omitKeys(prev, [targetGroupId]));
+      setLiveGroupErrorsById((prev) => omitKeys(prev, [targetGroupId]));
+      setLiveGroupLoadedIds((prev) => omitKeys(prev, [targetGroupId]));
+      setLiveMembersByGroupId((prev) => omitKeys(prev, [targetGroupId]));
+      setLiveMemberCountsByGroupId((prev) => omitKeys(prev, [targetGroupId]));
+      setDeletedLiveGroupsById((prev) => omitKeys(prev, [targetGroupId]));
+      setConfirmedGroupIds(result.remainingGroupIds);
+      setSelectedGroupId(result.nextGroupId);
+      saveActiveGroupId(result.nextGroupId);
+      setShowSampleWithLive(false);
+      notify(`Deleted ${targetGroup.name}`);
+    } catch (error) {
+      pendingGroupMutationRef.current = false;
+      setIsGroupMutating(false);
       setConfirmedGroupIds(previousConfirmedIds);
       setGroupSyncAttempt((n) => n + 1);
       throw error;
@@ -1684,12 +1848,14 @@ export function App() {
         isPreviewMode={isPreviewMode}
         isSignedIn={isLiveSignedIn}
         activeGroup={activeGroup}
+        isGroupOwner={Boolean(activeGroup && selfUid && activeGroup.createdBy === selfUid)}
         memberCount={isPreviewMode ? demoMembers.length : liveMembers.length}
         pendingJoinCode={effectivePendingJoinCode}
         showSampleWithLive={showSampleWithLive}
         onToggleSampleWithLive={setShowSampleWithLive}
         onSignIn={handleSignIn}
         onLeaveGroup={handleLeaveGroup}
+        onDeleteGroup={handleDeleteGroup}
         onNotify={notify}
       />
 
@@ -1707,6 +1873,9 @@ export function App() {
           detachAllGroupListeners();
           detachProfileListener();
           pendingGroupMutationRef.current = false;
+          pruningDeletedGroupsRef.current = false;
+          setIsGroupMutating(false);
+          setDeletedLiveGroupsById({});
           setConfirmedGroupIds([]);
           await signOutUser();
           notify('Signed out');

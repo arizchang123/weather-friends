@@ -106,6 +106,10 @@
         "createdAt": {
           "type": "string",
           "description": "Server timestamp when the group was created."
+        },
+        "deletedAt": {
+          "type": "string",
+          "description": "Optional immutable server timestamp set when the group owner deletes the group."
         }
       },
       "required": ["name", "inviteCode", "createdBy", "createdAt"]

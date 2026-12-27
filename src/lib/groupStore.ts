@@ -4,6 +4,7 @@ import {
   doc,
   getCountFromServer,
   getDoc,
+  getDocs,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -89,6 +90,22 @@ export function resolveActiveGroupId(
     return fallbackGroupId;
   }
   return confirmedGroupIds[0] || '';
+}
+
+export function removeGroupIdsFromList(
+  currentGroupIds: string[],
+  removeIds: string[],
+  currentGroupId = '',
+): { remainingGroupIds: string[]; nextGroupId: string } {
+  const removeSet = new Set(removeIds);
+  const remainingGroupIds = normalizeGroupIds(currentGroupIds, currentGroupId).filter(
+    (id) => !removeSet.has(id),
+  );
+  const nextGroupId =
+    currentGroupId && !removeSet.has(currentGroupId) && remainingGroupIds.includes(currentGroupId)
+      ? currentGroupId
+      : remainingGroupIds[0] || '';
+  return { remainingGroupIds, nextGroupId };
 }
 
 function toMillis(value: unknown): number {
@@ -504,6 +521,8 @@ export async function updateUserTempUnit(uid: string, tempUnit: TempUnit): Promi
   }
 }
 
+const MEMBER_DELETE_BATCH_SIZE = 5;
+
 export async function leaveFriendGroup(
   uid: string,
   groupId: string,
@@ -511,13 +530,11 @@ export async function leaveFriendGroup(
   currentGroupId = '',
 ): Promise<{ remainingGroupIds: string[]; nextGroupId: string }> {
   if (!db) throw new Error('Firebase is not configured.');
-  const remainingGroupIds = normalizeGroupIds(currentGroupIds, currentGroupId).filter(
-    (id) => id !== groupId,
+  const { remainingGroupIds, nextGroupId } = removeGroupIdsFromList(
+    currentGroupIds,
+    [groupId],
+    currentGroupId,
   );
-  const nextGroupId =
-    currentGroupId && currentGroupId !== groupId && remainingGroupIds.includes(currentGroupId)
-      ? currentGroupId
-      : remainingGroupIds[0] || '';
 
   const batch = writeBatch(db);
   batch.delete(doc(db, 'groups', groupId, 'members', uid));
@@ -531,6 +548,132 @@ export async function leaveFriendGroup(
     return { remainingGroupIds, nextGroupId };
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `groups/${groupId}/members/${uid}`);
+  }
+}
+
+export async function deleteFriendGroup(
+  uid: string,
+  group: Pick<FriendGroup, 'id' | 'inviteCode' | 'createdBy'>,
+  currentGroupIds: string[],
+  currentGroupId = '',
+): Promise<{ remainingGroupIds: string[]; nextGroupId: string }> {
+  if (!db) throw new Error('Firebase is not configured.');
+  if (group.createdBy !== uid) {
+    throw new Error('Only the group owner can delete this group.');
+  }
+
+  const groupId = group.id;
+  const { remainingGroupIds, nextGroupId } = removeGroupIdsFromList(
+    currentGroupIds,
+    [groupId],
+    currentGroupId,
+  );
+
+  // Step 1: While still an active owner, check whether the invite document exists and
+  // capture the list of other member UIDs to clean up after tombstoning.
+  const inviteCode = normalizeInviteCode(group.inviteCode);
+  const inviteRef = inviteCode ? doc(db, 'invites', inviteCode) : null;
+  let inviteExists = false;
+  if (inviteRef) {
+    try {
+      const inviteSnap = await getDoc(inviteRef);
+      inviteExists = inviteSnap.exists() && inviteSnap.data().groupId === groupId;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `invites/${inviteCode}`);
+    }
+  }
+
+  const membersRef = collection(db, 'groups', groupId, 'members');
+  let otherMemberIds: string[] = [];
+  try {
+    const membersSnap = await getDocs(membersRef);
+    otherMemberIds = membersSnap.docs
+      .map((memberDoc) => memberDoc.id)
+      .filter((memberUid) => memberUid !== uid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `groups/${groupId}/members`);
+  }
+
+  // Step 2: Atomically deactivate the group in a single batch — delete /invites/{code}
+  // (if present), delete the owner's member doc, set immutable deletedAt tombstone on
+  // /groups/{groupId}, and remove groupId from the owner's profile.
+  // Because deletedAt is written atomically before removing other members, online members
+  // immediately receive the tombstone without a PERMISSION_DENIED race window and can
+  // always self-prune cleanly even if Step 3 is interrupted.
+  const tombstoneBatch = writeBatch(db);
+  if (inviteRef && inviteExists) {
+    tombstoneBatch.delete(inviteRef);
+  }
+  tombstoneBatch.delete(doc(db, 'groups', groupId, 'members', uid));
+  tombstoneBatch.update(doc(db, 'groups', groupId), {
+    deletedAt: serverTimestamp(),
+  });
+  tombstoneBatch.update(doc(db, 'users', uid), {
+    groupId: nextGroupId,
+    groupIds: remainingGroupIds,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await tombstoneBatch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}`);
+  }
+
+  // Step 3: Hard-delete all remaining non-owner member documents in small chunks
+  // (allowed for group.createdBy once deletedAt is set). Best-effort after Step 2 so
+  // a transient network error here never leaves the owner's UI out of sync with the
+  // already-tombstoned group; any remaining member also self-deletes when pruning.
+  for (let i = 0; i < otherMemberIds.length; i += MEMBER_DELETE_BATCH_SIZE) {
+    const chunk = otherMemberIds.slice(i, i + MEMBER_DELETE_BATCH_SIZE);
+    const chunkBatch = writeBatch(db);
+    for (const memberUid of chunk) {
+      chunkBatch.delete(doc(db, 'groups', groupId, 'members', memberUid));
+    }
+    try {
+      await chunkBatch.commit();
+    } catch (error) {
+      console.warn('Could not finish cleaning up all member docs after group tombstone:', error);
+      break;
+    }
+  }
+
+  return { remainingGroupIds, nextGroupId };
+}
+
+export async function pruneDeletedGroups(
+  uid: string,
+  deletedGroupIds: string[],
+  currentGroupIds: string[],
+  currentGroupId = '',
+): Promise<{ remainingGroupIds: string[]; nextGroupId: string }> {
+  if (!db) throw new Error('Firebase is not configured.');
+  const uniqueDeleted = normalizeGroupIds(deletedGroupIds);
+  const { remainingGroupIds, nextGroupId } = removeGroupIdsFromList(
+    currentGroupIds,
+    uniqueDeleted,
+    currentGroupId,
+  );
+  if (uniqueDeleted.length === 0) {
+    return { remainingGroupIds, nextGroupId };
+  }
+
+  const batch = writeBatch(db);
+  for (const groupId of uniqueDeleted) {
+    // Idempotent self-delete ensures cleanup passes rules even if a member doc remained.
+    batch.delete(doc(db, 'groups', groupId, 'members', uid));
+  }
+  batch.update(doc(db, 'users', uid), {
+    groupId: nextGroupId,
+    groupIds: remainingGroupIds,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { remainingGroupIds, nextGroupId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }
 
@@ -549,12 +692,14 @@ export function subscribeToGroup(
         return;
       }
       const data = snap.data();
+      const deletedAtMs = data.deletedAt != null ? toMillis(data.deletedAt) : undefined;
       onGroup({
         id: snap.id,
         name: String(data.name || 'Weather Friends'),
         inviteCode: String(data.inviteCode || ''),
         createdBy: String(data.createdBy || ''),
         createdAtMs: toMillis(data.createdAt),
+        ...(deletedAtMs !== undefined ? { deletedAtMs } : {}),
       });
     },
     (error) => {

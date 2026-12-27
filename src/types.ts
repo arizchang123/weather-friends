@@ -30,6 +30,7 @@ export interface FriendGroup {
   inviteCode: string;
   createdBy: string;
   createdAtMs: number;
+  deletedAtMs?: number;
 }
 
 export interface UserProfile {
