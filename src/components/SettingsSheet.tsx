@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import { Loader2, LogOut } from 'lucide-react';
+import { LayoutGroup } from 'motion/react';
+import * as m from 'motion/react-m';
 import type { TempUnit } from '../types';
+import { PILL_SPRING } from '../lib/motion';
 import { BottomSheet } from './BottomSheet';
 
 interface SettingsSheetProps {
@@ -41,26 +44,46 @@ function SettingsSheetBody({
     <div className="sheet-stack">
       <div className="toggle-row toggle-row-control">
         <span>Temperature unit</span>
-        <div className="unit-toggle" role="group" aria-label="Temperature unit">
-          <button
-            type="button"
-            id="btn-unit-f"
-            className={`unit-btn ${tempUnit === 'F' ? 'active' : ''}`}
-            aria-pressed={tempUnit === 'F'}
-            onClick={() => onChangeUnit('F')}
-          >
-            °F
-          </button>
-          <button
-            type="button"
-            id="btn-unit-c"
-            className={`unit-btn ${tempUnit === 'C' ? 'active' : ''}`}
-            aria-pressed={tempUnit === 'C'}
-            onClick={() => onChangeUnit('C')}
-          >
-            °C
-          </button>
-        </div>
+        <LayoutGroup id="unit-toggle">
+          <div className="unit-toggle" role="group" aria-label="Temperature unit">
+            <button
+              type="button"
+              id="btn-unit-f"
+              className={`unit-btn ${tempUnit === 'F' ? 'active' : ''}`}
+              aria-pressed={tempUnit === 'F'}
+              onClick={() => onChangeUnit('F')}
+            >
+              {tempUnit === 'F' && (
+                <m.span
+                  layoutId="unit-pill-indicator"
+                  className="unit-btn-indicator"
+                  style={{ borderRadius: 999 }}
+                  transition={PILL_SPRING}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="unit-btn-label">°F</span>
+            </button>
+            <button
+              type="button"
+              id="btn-unit-c"
+              className={`unit-btn ${tempUnit === 'C' ? 'active' : ''}`}
+              aria-pressed={tempUnit === 'C'}
+              onClick={() => onChangeUnit('C')}
+            >
+              {tempUnit === 'C' && (
+                <m.span
+                  layoutId="unit-pill-indicator"
+                  className="unit-btn-indicator"
+                  style={{ borderRadius: 999 }}
+                  transition={PILL_SPRING}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="unit-btn-label">°C</span>
+            </button>
+          </div>
+        </LayoutGroup>
       </div>
 
       {isSignedIn && (

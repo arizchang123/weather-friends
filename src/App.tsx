@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { Loader2, LogIn, Navigation, RefreshCw, Settings, UserPlus, X } from 'lucide-react';
+import { AnimatePresence, LayoutGroup } from 'motion/react';
+import * as m from 'motion/react-m';
 import type {
   CoarseLocation,
   FriendGroup,
@@ -32,6 +34,13 @@ import {
 } from './lib/groupStore';
 import { createDemoMembers, DEMO_GROUP, DEMO_SELF_UID } from './lib/demoData';
 import { groupMembersByCity, resolveGroupWeather, sortCityGroups } from './lib/cityCards';
+import {
+  BANNER_TRANSITION,
+  CARD_LAYOUT_SPRING,
+  PILL_SPRING,
+  TOAST_ENTER_TRANSITION,
+  TOAST_EXIT_TRANSITION,
+} from './lib/motion';
 import {
   fetchBatchedWeather,
   getAllCachedWeatherSnapshots,
@@ -1002,43 +1011,54 @@ export function App() {
       </header>
 
       <main className="main-content">
-        {needsCityPrompt && (
-          <section className="sync-banner" aria-label="Sync your city">
-            <div className="sync-banner-copy">
-              <span className="sync-banner-title">
-                {liveGeoFallbackPrompt ? 'Sync your city' : 'Share your current city?'}
-              </span>
-              <span className="sync-banner-sub">Rounded to ~11 km · never tracks in background</span>
-            </div>
-            <div className="sync-banner-actions">
-              <button
-                type="button"
-                id="btn-banner-sync"
-                className="pill-btn primary"
-                onClick={handleQuickGpsSync}
-                disabled={quickLocating}
-              >
-                <Navigation size={13} />
-                <span>{quickLocating ? 'Locating…' : 'Sync'}</span>
-              </button>
-              <button
-                type="button"
-                className="pill-btn ghost"
-                aria-label="Dismiss location prompt"
-                onClick={() => {
-                  setSyncPromptDismissed(true);
-                  try {
-                    window.sessionStorage.setItem(SYNC_DISMISSED_KEY, '1');
-                  } catch {
-                    // ignore
-                  }
-                }}
-              >
-                <X size={15} />
-              </button>
-            </div>
-          </section>
-        )}
+        <AnimatePresence initial={false}>
+          {needsCityPrompt && (
+            <m.div
+              key="sync-banner"
+              className="sync-banner-motion"
+              initial={{ height: 0, opacity: 0, marginBottom: -12 }}
+              animate={{ height: 'auto', opacity: 1, marginBottom: 0 }}
+              exit={{ height: 0, opacity: 0, marginBottom: -12 }}
+              transition={BANNER_TRANSITION}
+            >
+              <section className="sync-banner" aria-label="Sync your city">
+                <div className="sync-banner-copy">
+                  <span className="sync-banner-title">
+                    {liveGeoFallbackPrompt ? 'Sync your city' : 'Share your current city?'}
+                  </span>
+                  <span className="sync-banner-sub">Rounded to ~11 km · never tracks in background</span>
+                </div>
+                <div className="sync-banner-actions">
+                  <button
+                    type="button"
+                    id="btn-banner-sync"
+                    className="pill-btn primary"
+                    onClick={handleQuickGpsSync}
+                    disabled={quickLocating}
+                  >
+                    <Navigation size={13} />
+                    <span>{quickLocating ? 'Locating…' : 'Sync'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-btn ghost"
+                    aria-label="Dismiss location prompt"
+                    onClick={() => {
+                      setSyncPromptDismissed(true);
+                      try {
+                        window.sessionStorage.setItem(SYNC_DISMISSED_KEY, '1');
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              </section>
+            </m.div>
+          )}
+        </AnimatePresence>
 
         {isSessionLoading ? (
           <div className="session-loading" role="status" aria-live="polite">
@@ -1106,41 +1126,63 @@ export function App() {
         ) : (
           <>
             <div className="controls-strip">
-              <div className="sort-pills" role="tablist" aria-label="Sort friends">
-                {SORT_OPTIONS.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="tab"
-                    id={`sort-${option.id}`}
-                    aria-selected={sortMode === option.id}
-                    className={`sort-pill ${sortMode === option.id ? 'active' : ''}`}
-                    onClick={() => handleChangeSort(option.id)}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+              <LayoutGroup id="sort-pills">
+                <m.div className="sort-pills" layoutScroll role="tablist" aria-label="Sort friends">
+                  {SORT_OPTIONS.map((option) => {
+                    const isActive = sortMode === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="tab"
+                        id={`sort-${option.id}`}
+                        aria-selected={isActive}
+                        className={`sort-pill ${isActive ? 'active' : ''}`}
+                        onClick={() => handleChangeSort(option.id)}
+                      >
+                        {isActive && (
+                          <m.span
+                            layoutId="sort-pill-indicator"
+                            className="sort-pill-indicator"
+                            style={{ borderRadius: 999 }}
+                            transition={PILL_SPRING}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="sort-pill-label">{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </m.div>
+              </LayoutGroup>
             </div>
 
-            <section className="cards-grid" aria-label="Friends weather overview">
-              {sortedCityGroups.map((group) => {
-                const weather = resolveGroupWeather(group, weatherByCell);
-                return (
-                  <FriendCard
-                    key={group.id}
-                    group={group}
-                    weather={weather}
-                    unit={unit}
-                    selfUid={selfUid}
-                    isLoading={weatherLoading || (!weatherStats && anyMissingWeather)}
-                    isSyncingSelf={quickLocating}
-                    now={now}
-                    onSetSelfCity={() => void handleQuickGpsSync()}
-                  />
-                );
-              })}
-            </section>
+            <LayoutGroup id="weather-cards">
+              <section className="cards-grid" aria-label="Friends weather overview">
+                {sortedCityGroups.map((group) => {
+                  const weather = resolveGroupWeather(group, weatherByCell);
+                  return (
+                    <m.div
+                      key={group.id}
+                      layout="position"
+                      transition={CARD_LAYOUT_SPRING}
+                      className="friend-card-slot"
+                    >
+                      <FriendCard
+                        group={group}
+                        weather={weather}
+                        unit={unit}
+                        selfUid={selfUid}
+                        isLoading={weatherLoading || (!weatherStats && anyMissingWeather)}
+                        isSyncingSelf={quickLocating}
+                        now={now}
+                        onSetSelfCity={() => void handleQuickGpsSync()}
+                      />
+                    </m.div>
+                  );
+                })}
+              </section>
+            </LayoutGroup>
 
             <footer className="board-footnote">
               <span>Tap any card for details</span>
@@ -1180,11 +1222,22 @@ export function App() {
         )}
       </main>
 
-      {toast && (
-        <div className="toast" role="status" aria-live="polite">
-          {toast}
-        </div>
-      )}
+      <div className="toast-viewport" aria-live="polite" aria-atomic="true">
+        <AnimatePresence>
+          {toast && (
+            <m.div
+              key="app-toast"
+              className="toast"
+              role="status"
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: TOAST_ENTER_TRANSITION }}
+              exit={{ opacity: 0, y: 8, scale: 0.96, transition: TOAST_EXIT_TRANSITION }}
+            >
+              {toast}
+            </m.div>
+          )}
+        </AnimatePresence>
+      </div>
 
       <GroupSheet
         open={isGroupSheetOpen}

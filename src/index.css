@@ -200,6 +200,10 @@ a:focus-visible {
 }
 
 /* Quiet location sync prompt */
+.sync-banner-motion {
+  overflow: hidden;
+}
+
 .sync-banner {
   display: flex;
   align-items: center;
@@ -294,27 +298,41 @@ a:focus-visible {
 }
 
 .sort-pill {
+  position: relative;
+  isolation: isolate;
   height: 30px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text-secondary);
   background: transparent;
-  border: 1px solid transparent;
   white-space: nowrap;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-.sort-pill:hover {
+.sort-pill:not(.active):hover {
   color: var(--text);
   background: var(--bg-surface);
 }
 
 .sort-pill.active {
   color: var(--text);
+}
+
+.sort-pill-indicator {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
-  border-color: var(--border-strong);
+  border: 1px solid var(--border-strong);
+  pointer-events: none;
+}
+
+.sort-pill-label {
+  position: relative;
+  z-index: 1;
 }
 
 .spin {
@@ -333,6 +351,10 @@ a:focus-visible {
   grid-template-columns: 1fr;
   align-items: start;
   gap: 11px;
+}
+
+.friend-card-slot {
+  min-width: 0;
 }
 
 @media (min-width: 720px) {
@@ -624,25 +646,20 @@ a:focus-visible {
 }
 
 /* Expanded inline advanced details drawer */
+.card-details-motion {
+  overflow: hidden;
+}
+
+.card-details-pad {
+  padding-top: 12px;
+}
+
 .card-details {
-  margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.16);
   display: flex;
   flex-direction: column;
   gap: 12px;
-  animation: wf-fade-in 0.18s ease;
-}
-
-@keyframes wf-fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .card-metrics {
@@ -810,12 +827,19 @@ a:focus-visible {
 }
 
 /* Toast notification */
-.toast {
+.toast-viewport {
   position: fixed;
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: calc(20px + var(--safe-bottom));
-  transform: translateX(-50%);
   z-index: 40;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+.toast {
   padding: 9px 15px;
   border-radius: var(--radius-pill);
   background: var(--bg-elevated);
@@ -825,21 +849,10 @@ a:focus-visible {
   font-weight: 500;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
   white-space: nowrap;
-  max-width: calc(100vw - 32px);
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: wf-toast-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes wf-toast-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 8px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
+  pointer-events: auto;
 }
 
 /* Bottom Sheet / Modal */
@@ -1210,17 +1223,32 @@ a:focus-visible {
 }
 
 .sheet-tab {
+  position: relative;
+  isolation: isolate;
   height: 34px;
   border-radius: 9px;
   font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
-  transition: background 0.14s ease, color 0.14s ease;
+  transition: color 0.14s ease;
 }
 
 .sheet-tab.active {
-  background: var(--accent);
   color: var(--accent-ink);
+}
+
+.sheet-tab-indicator {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 9px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.sheet-tab-label {
+  position: relative;
+  z-index: 1;
 }
 
 /* Empty / onboarding card */
@@ -1280,6 +1308,8 @@ a:focus-visible {
 }
 
 .unit-btn {
+  position: relative;
+  isolation: isolate;
   min-width: 38px;
   height: 28px;
   padding: 0 10px;
@@ -1287,12 +1317,25 @@ a:focus-visible {
   font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
-  transition: background 0.16s ease, color 0.16s ease;
+  transition: color 0.16s ease;
 }
 
 .unit-btn.active {
-  background: var(--accent);
   color: var(--accent-ink);
+}
+
+.unit-btn-indicator {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.unit-btn-label {
+  position: relative;
+  z-index: 1;
 }
 
 .standalone-link {

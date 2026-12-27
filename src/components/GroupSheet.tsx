@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { Check, Copy, ExternalLink, Loader2, LogOut, Share2, Users } from 'lucide-react';
+import { LayoutGroup } from 'motion/react';
+import * as m from 'motion/react-m';
 import type { FriendGroup } from '../types';
 import { getStandaloneUrl, isFirebaseConfigured } from '../lib/firebase';
 import { formatInviteCodeDisplay, normalizeInviteCode } from '../lib/groupStore';
+import { PILL_SPRING } from '../lib/motion';
 import { BottomSheet } from './BottomSheet';
 
 interface GroupSheetProps {
@@ -276,32 +279,52 @@ function GroupSheetBody({
 
       {showOnboardingForm && (
         <>
-          <div className="sheet-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'join'}
-              className={`sheet-tab ${tab === 'join' ? 'active' : ''}`}
-              onClick={() => {
-                setTab('join');
-                setError(null);
-              }}
-            >
-              Join with code
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'create'}
-              className={`sheet-tab ${tab === 'create' ? 'active' : ''}`}
-              onClick={() => {
-                setTab('create');
-                setError(null);
-              }}
-            >
-              Create group
-            </button>
-          </div>
+          <LayoutGroup id="group-sheet-tabs">
+            <div className="sheet-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'join'}
+                className={`sheet-tab ${tab === 'join' ? 'active' : ''}`}
+                onClick={() => {
+                  setTab('join');
+                  setError(null);
+                }}
+              >
+                {tab === 'join' && (
+                  <m.span
+                    layoutId="group-tab-indicator"
+                    className="sheet-tab-indicator"
+                    style={{ borderRadius: 9 }}
+                    transition={PILL_SPRING}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="sheet-tab-label">Join with code</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'create'}
+                className={`sheet-tab ${tab === 'create' ? 'active' : ''}`}
+                onClick={() => {
+                  setTab('create');
+                  setError(null);
+                }}
+              >
+                {tab === 'create' && (
+                  <m.span
+                    layoutId="group-tab-indicator"
+                    className="sheet-tab-indicator"
+                    style={{ borderRadius: 9 }}
+                    transition={PILL_SPRING}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="sheet-tab-label">Create group</span>
+              </button>
+            </div>
+          </LayoutGroup>
 
           {tab === 'join' ? (
             <form className="sheet-stack" onSubmit={handleJoinSubmit}>

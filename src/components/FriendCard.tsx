@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { MapPin } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
+import * as m from 'motion/react-m';
 import type { FriendMember, TempUnit, WeatherSnapshot } from '../types';
 import { formatGroupPeopleSummary, type CityWeatherGroup } from '../lib/cityCards';
+import {
+  DETAILS_COLLAPSE_TRANSITION,
+  DETAILS_EXPAND_TRANSITION,
+  DETAILS_INNER_COLLAPSE_TRANSITION,
+  DETAILS_INNER_EXPAND_TRANSITION,
+} from '../lib/motion';
 import { formatLocalTime, formatRelativeTime, formatSunTime } from '../lib/time';
 import { convertTemp, describeWeatherCode } from '../lib/weather';
 import { WeatherGlyph } from './WeatherGlyph';
@@ -180,84 +188,116 @@ export function FriendCard({
         </div>
       </div>
 
-      {isExpanded && hasLocation && weather && (
-        <div className="card-details">
-          <div className="card-metrics">
-            <div className="detail-item">
-              <span className="detail-label">High / Low</span>
-              <div
-                className="detail-range-row"
-                aria-label={`Low ${convertTemp(weather.lowC, unit)} degrees, high ${convertTemp(weather.highC, unit)} degrees`}
-              >
-                <span className="detail-range-low">{convertTemp(weather.lowC, unit)}°</span>
-                <div className="detail-range-track" aria-hidden="true">
-                  <div className="detail-range-fill" />
-                  <div className="detail-range-dot" style={{ left: `${tempRangePct}%` }} />
-                </div>
-                <span className="detail-range-high">{convertTemp(weather.highC, unit)}°</span>
-              </div>
-            </div>
-
-            <div className="detail-item detail-item-center">
-              <span className="detail-label">Feels like</span>
-              <span className="detail-value">{convertTemp(weather.apparentTempC, unit)}°</span>
-            </div>
-
-            <div className="detail-item detail-item-end">
-              <span className="detail-label">Sun</span>
-              <span className="detail-value">
-                {formatSunTime(weather.sunriseIso)} · {formatSunTime(weather.sunsetIso)}
-              </span>
-            </div>
-          </div>
-
-          <div className="card-roster">
-            <span className="detail-label">
-              {members.length === 1
-                ? 'Last updated'
-                : `In ${group.shortCity} · ${members.length}`}
-            </span>
-            <div className="card-roster-list">
-              {members.map((member) => {
-                const isSelf = member.uid === selfUid;
-                return (
-                  <div key={member.uid} className="card-roster-row">
-                    <div className="card-roster-person">
-                      <MemberAvatar member={member} variant="roster" />
-                      <span className="card-roster-name">{member.displayName}</span>
-                      {isSelf && member.displayName.trim().toLowerCase() !== 'you' && (
-                        <span className="you-tag">You</span>
-                      )}
+      <AnimatePresence initial={false}>
+        {isExpanded && hasLocation && weather && (
+          <m.div
+            key="weather-details"
+            className="card-details-motion"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1, transition: DETAILS_EXPAND_TRANSITION }}
+            exit={{ height: 0, opacity: 0, transition: DETAILS_COLLAPSE_TRANSITION }}
+          >
+            <m.div
+              className="card-details-pad"
+              initial={{ y: -6 }}
+              animate={{ y: 0, transition: DETAILS_INNER_EXPAND_TRANSITION }}
+              exit={{ y: -4, transition: DETAILS_INNER_COLLAPSE_TRANSITION }}
+            >
+              <div className="card-details">
+                <div className="card-metrics">
+                  <div className="detail-item">
+                    <span className="detail-label">High / Low</span>
+                    <div
+                      className="detail-range-row"
+                      aria-label={`Low ${convertTemp(weather.lowC, unit)} degrees, high ${convertTemp(weather.highC, unit)} degrees`}
+                    >
+                      <span className="detail-range-low">{convertTemp(weather.lowC, unit)}°</span>
+                      <div className="detail-range-track" aria-hidden="true">
+                        <div className="detail-range-fill" />
+                        <div className="detail-range-dot" style={{ left: `${tempRangePct}%` }} />
+                      </div>
+                      <span className="detail-range-high">{convertTemp(weather.highC, unit)}°</span>
                     </div>
-                    <span className="card-roster-updated">
-                      {formatRelativeTime(member.updatedAtMs, now.getTime())}
+                  </div>
+
+                  <div className="detail-item detail-item-center">
+                    <span className="detail-label">Feels like</span>
+                    <span className="detail-value">{convertTemp(weather.apparentTempC, unit)}°</span>
+                  </div>
+
+                  <div className="detail-item detail-item-end">
+                    <span className="detail-label">Sun</span>
+                    <span className="detail-value">
+                      {formatSunTime(weather.sunriseIso)} · {formatSunTime(weather.sunsetIso)}
                     </span>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {isExpanded && !hasLocation && !isSelfUnset && (
-        <div className="card-details">
-          <div className="card-roster card-roster-standalone">
-            <span className="detail-label">Waiting for location · {members.length}</span>
-            <div className="card-roster-list">
-              {members.map((member) => (
-                <div key={member.uid} className="card-roster-row">
-                  <div className="card-roster-person">
-                    <MemberAvatar member={member} variant="roster" />
-                    <span className="card-roster-name">{member.displayName}</span>
-                  </div>
-                  <span className="card-roster-updated">Not set</span>
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+
+                <div className="card-roster">
+                  <span className="detail-label">
+                    {members.length === 1
+                      ? 'Last updated'
+                      : `In ${group.shortCity} · ${members.length}`}
+                  </span>
+                  <div className="card-roster-list">
+                    {members.map((member) => {
+                      const isSelf = member.uid === selfUid;
+                      return (
+                        <div key={member.uid} className="card-roster-row">
+                          <div className="card-roster-person">
+                            <MemberAvatar member={member} variant="roster" />
+                            <span className="card-roster-name">{member.displayName}</span>
+                            {isSelf && member.displayName.trim().toLowerCase() !== 'you' && (
+                              <span className="you-tag">You</span>
+                            )}
+                          </div>
+                          <span className="card-roster-updated">
+                            {formatRelativeTime(member.updatedAtMs, now.getTime())}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </m.div>
+          </m.div>
+        )}
+
+        {isExpanded && !hasLocation && !isSelfUnset && (
+          <m.div
+            key="unset-details"
+            className="card-details-motion"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1, transition: DETAILS_EXPAND_TRANSITION }}
+            exit={{ height: 0, opacity: 0, transition: DETAILS_COLLAPSE_TRANSITION }}
+          >
+            <m.div
+              className="card-details-pad"
+              initial={{ y: -6 }}
+              animate={{ y: 0, transition: DETAILS_INNER_EXPAND_TRANSITION }}
+              exit={{ y: -4, transition: DETAILS_INNER_COLLAPSE_TRANSITION }}
+            >
+              <div className="card-details">
+                <div className="card-roster card-roster-standalone">
+                  <span className="detail-label">Waiting for location · {members.length}</span>
+                  <div className="card-roster-list">
+                    {members.map((member) => (
+                      <div key={member.uid} className="card-roster-row">
+                        <div className="card-roster-person">
+                          <MemberAvatar member={member} variant="roster" />
+                          <span className="card-roster-name">{member.displayName}</span>
+                        </div>
+                        <span className="card-roster-updated">Not set</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </m.div>
+          </m.div>
+        )}
+      </AnimatePresence>
     </button>
   );
 }
