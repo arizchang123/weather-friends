@@ -1,0 +1,40 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/configuration/schema.json",
+  "name": "weather-friends-feedback",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-27",
+  "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "weather-feedback.arizchang.com",
+      "custom_domain": true
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://weather.arizchang.com",
+    "ALLOW_LOCALHOST": "true",
+    "FIREBASE_PROJECT_ID": "weather-friends-4c3e7",
+    "FROM_EMAIL": "weather-friends@arizchang.com",
+    "FROM_NAME": "Weather Friends",
+    "TO_EMAIL": "ariz.chang@gmail.com"
+  },
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "destination_address": "ariz.chang@gmail.com",
+      "allowed_sender_addresses": ["weather-friends@arizchang.com"]
+    }
+  ]
+}

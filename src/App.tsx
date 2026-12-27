@@ -1682,6 +1682,8 @@ export function App() {
         onChangeUnit={handleChangeUnit}
         isSignedIn={isLiveSignedIn}
         userEmail={user?.email}
+        onSignIn={handleSignIn}
+        onNotify={notify}
         onSignOut={async () => {
           detachMembersListener();
           detachAllGroupListeners();

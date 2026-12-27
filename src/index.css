@@ -72,7 +72,8 @@ body {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -86,6 +87,7 @@ button {
 
 button:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 a:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
@@ -1225,10 +1227,23 @@ a:focus-visible {
   gap: 6px;
 }
 
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .field-label {
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+.field-count {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .text-input {
@@ -1260,6 +1275,15 @@ a:focus-visible {
   letter-spacing: 0.18em;
   text-align: center;
   text-transform: uppercase;
+}
+
+.text-input.text-area {
+  height: auto;
+  min-height: 112px;
+  padding: 11px 14px;
+  font-size: 16px;
+  line-height: 1.45;
+  resize: vertical;
 }
 
 /* Invite Code Hero Box */
@@ -1297,6 +1321,10 @@ a:focus-visible {
   border-radius: 12px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
+}
+
+.sheet-tabs.sheet-tabs-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .sheet-tab {
@@ -1474,6 +1502,48 @@ a:focus-visible {
   padding: 6px 6px 6px 14px;
   font-size: 14px;
   font-weight: 500;
+}
+
+.settings-nav-row {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px 0 14px;
+  border-radius: 13px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.settings-nav-row:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+}
+
+.settings-nav-row:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.settings-nav-row:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.settings-nav-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.settings-nav-chevron {
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 /* Segmented unit toggle */

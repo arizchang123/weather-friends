@@ -6,6 +6,8 @@ export type LocationSource = 'gps' | 'manual' | 'unset';
 
 export type MemberRole = 'owner' | 'member';
 
+export type FeedbackCategory = 'general' | 'idea' | 'bug';
+
 export interface FriendMember {
   uid: string;
   displayName: string;

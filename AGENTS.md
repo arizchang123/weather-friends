@@ -8,6 +8,7 @@ Guide for coding agents working on **Weather Friends** — a minimalistic, mobil
 - **Strict $0/month architecture:**
   - **Hosting:** Static SPA on **GitHub Pages** (`https://weather.arizchang.com/` via `public/CNAME` and `.github/workflows/deploy.yml`). Do not introduce servers, paid GCP resources, or Firebase Blaze-only features (e.g. Cloud Functions).
   - **Backend:** **Firebase Spark** (free tier) using Google Sign-In and Cloud Firestore.
+  - **Feedback delivery (free tier):** Cloudflare Worker (`workers/feedback/`, hosted at `https://weather-feedback.arizchang.com/feedback`) on Workers Free + Cloudflare Email Sending to a verified owner address, protected by Firebase ID token RS256 verification and per-user rate limiting.
   - **External APIs (free, keyless, client-side):** Open-Meteo Forecast API, BigDataCloud client reverse geocoding, and OpenStreetMap Nominatim (fallback).
 - **Privacy-first location:** Never add background GPS tracking. Foreground coordinates must be rounded on-device to **1 decimal place (`0.1°`, ~11 km grid)** via `roundCoord()` *before* reverse geocoding or writing to Firestore.
 - **Stack:** React 19, TypeScript (`tsc -b`), Vite 8, Bun (package manager & test runner), `firebase` Web SDK v13, `lucide-react`, and plain CSS (`src/index.css` — no CSS framework).
@@ -35,19 +36,26 @@ weather-friends/
 │   │   ├── FriendCard.tsx          # Weather-reactive friend card with expandable details drawer
 │   │   ├── GroupsDrawer.tsx        # Minimalist header-switcher drawer: group list (max 5), create/join group tabs
 │   │   ├── GroupSheet.tsx          # Active group invite code display/share, solo sample toggle, leave group
-│   │   ├── SettingsSheet.tsx       # Minimal settings sheet with temperature unit toggle and sign-out action
+│   │   ├── SettingsSheet.tsx       # Minimal settings sheet with temperature unit toggle, inline feedback form, and sign-out action
 │   │   ├── SignInPrompt.tsx        # Landing Google Sign-In gate when Firebase is configured (+ preview escape hatch)
 │   │   └── WeatherGlyph.tsx        # Maps WeatherIconKey to lucide-react weather icons
 │   └── lib/
 │       ├── firebase.ts             # Conditional Firebase Spark init, Google popup auth, structured Firestore error wrapper
+│       ├── feedback.ts             # Authenticated client for submitting Settings feedback to the Cloudflare Worker
 │       ├── groupStore.ts           # Firestore CRUD, atomic writeBatch group mutations (max 5 groups), realtime listeners, invite helpers
 │       ├── weather.ts              # Deduplicated batched Open-Meteo client, 20-min localStorage cache, WMO code mapping
 │       ├── geo.ts                  # 0.1° rounding, cell keys, BigDataCloud/Nominatim reverse geocode, foreground GPS lookup
 │       ├── time.ts                 # Friend local clock, sunrise/sunset, and relative-time formatting
 │       └── demoData.ts             # Sample friend groups/members for Preview mode
+├── workers/
+│   └── feedback/
+│       ├── wrangler.jsonc          # Cloudflare Worker config (send_email binding, custom domain, observability)
+│       └── src/index.js            # Feedback Worker verifying Firebase ID tokens & emailing owner via Email Sending
 ├── tests/
+│   ├── feedbackClient.test.ts      # Bun unit tests for feedback endpoint resolution
+│   ├── feedbackWorker.test.ts      # Bun unit tests for Worker CORS, RS256 JWT verification, validation, and email formatting
 │   └── groupSync.test.ts           # Bun unit tests for server-confirmed multi-group subscription logic and invite formatting
-├── .env.example                    # Template for optional VITE_FIREBASE_* variables
+├── .env.example                    # Template for optional VITE_FIREBASE_* and VITE_FEEDBACK_ENDPOINT variables
 ├── .oxlintrc.json                  # Oxlint config (react, typescript, oxc plugins)
 ├── bun.lock                        # Bun lockfile (used with --frozen-lockfile in CI)
 ├── eslint.config.js                # ESLint config strictly for linting firestore.rules
