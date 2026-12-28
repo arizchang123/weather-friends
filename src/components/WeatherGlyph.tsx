@@ -19,27 +19,28 @@ interface WeatherGlyphProps {
 
 export function WeatherGlyph({ iconKey, size = 15 }: WeatherGlyphProps) {
   const strokeWidth = 1.9;
+  const cls = `weather-glyph weather-glyph-${iconKey}`;
   switch (iconKey) {
     case 'sun':
-      return <Sun size={size} strokeWidth={strokeWidth} color="#FFE28A" aria-hidden="true" />;
+      return <Sun className={cls} size={size} strokeWidth={strokeWidth} color="#FFE28A" aria-hidden="true" />;
     case 'moon':
-      return <Moon size={size} strokeWidth={strokeWidth} color="#D8E6FF" aria-hidden="true" />;
+      return <Moon className={cls} size={size} strokeWidth={strokeWidth} color="#D8E6FF" aria-hidden="true" />;
     case 'cloud-sun':
-      return <CloudSun size={size} strokeWidth={strokeWidth} color="#FFF3C4" aria-hidden="true" />;
+      return <CloudSun className={cls} size={size} strokeWidth={strokeWidth} color="#FFF3C4" aria-hidden="true" />;
     case 'cloud-moon':
-      return <CloudMoon size={size} strokeWidth={strokeWidth} color="#DCE8FF" aria-hidden="true" />;
+      return <CloudMoon className={cls} size={size} strokeWidth={strokeWidth} color="#DCE8FF" aria-hidden="true" />;
     case 'fog':
-      return <CloudFog size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+      return <CloudFog className={cls} size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'drizzle':
-      return <CloudDrizzle size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+      return <CloudDrizzle className={cls} size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'rain':
-      return <CloudRain size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+      return <CloudRain className={cls} size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
     case 'snow':
-      return <Snowflake size={size} strokeWidth={strokeWidth} color="#E8F6FF" aria-hidden="true" />;
+      return <Snowflake className={cls} size={size} strokeWidth={strokeWidth} color="#E8F6FF" aria-hidden="true" />;
     case 'storm':
-      return <CloudLightning size={size} strokeWidth={strokeWidth} color="#FFE599" aria-hidden="true" />;
+      return <CloudLightning className={cls} size={size} strokeWidth={strokeWidth} color="#FFE599" aria-hidden="true" />;
     case 'cloud':
     default:
-      return <Cloud size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
+      return <Cloud className={cls} size={size} strokeWidth={strokeWidth} aria-hidden="true" />;
   }
 }

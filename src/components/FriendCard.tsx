@@ -4,6 +4,7 @@ import type { FriendMember, TempUnit, WeatherSnapshot } from '../types';
 import { formatGroupPeopleSummary, type CityWeatherGroup } from '../lib/cityCards';
 import { formatLocalTime, formatRelativeTime, formatSunTime } from '../lib/time';
 import { convertTemp, describeWeatherCode } from '../lib/weather';
+import { WeatherBackdrop } from './WeatherBackdrop';
 import { WeatherGlyph } from './WeatherGlyph';
 
 const MAX_STACK_AVATARS = 3;
@@ -129,6 +130,13 @@ export function FriendCard({
       aria-expanded={canExpand ? isExpanded : undefined}
       id={`city-card-${group.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`}
     >
+      <WeatherBackdrop
+        theme={theme}
+        iconKey={presentation?.iconKey}
+        weatherCode={weather?.weatherCode}
+        seed={group.id}
+      />
+
       <div className="card-top">
         <div className="card-heading">
           <span className="card-city">{cardTitle}</span>
