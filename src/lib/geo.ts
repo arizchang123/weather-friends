@@ -196,6 +196,8 @@ export async function reverseGeocodeCoarse(
 }
 
 export type GeolocationFailureReason = 'denied' | 'timeout' | 'unavailable';
+export type GeolocationPermissionState = 'granted' | 'prompt' | 'denied' | 'unknown';
+export type LocationIssueReason = GeolocationFailureReason | 'prompt_needed';
 
 export class GeolocationLookupError extends Error {
   reason: GeolocationFailureReason;
@@ -207,21 +209,192 @@ export class GeolocationLookupError extends Error {
   }
 }
 
-export async function getGeolocationPermissionState(): Promise<
-  'granted' | 'prompt' | 'denied' | 'unknown'
-> {
-  if (!('geolocation' in navigator)) return 'denied';
+function normalizePermissionState(state: string | undefined): GeolocationPermissionState {
+  if (state === 'granted' || state === 'prompt' || state === 'denied') {
+    return state;
+  }
+  return 'unknown';
+}
+
+export async function getGeolocationPermissionState(): Promise<GeolocationPermissionState> {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return 'denied';
   try {
     if ('permissions' in navigator && typeof navigator.permissions?.query === 'function') {
       const status = await navigator.permissions.query({ name: 'geolocation' });
-      if (status.state === 'granted' || status.state === 'prompt' || status.state === 'denied') {
-        return status.state;
-      }
+      return normalizePermissionState(status.state);
     }
   } catch {
     // Some browsers (including older Safari) reject permissions.query for geolocation.
   }
   return 'unknown';
+}
+
+export function subscribeGeolocationPermission(
+  onChange: (state: GeolocationPermissionState) => void,
+): () => void {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    onChange('denied');
+    return () => {};
+  }
+
+  if (!('permissions' in navigator) || typeof navigator.permissions?.query !== 'function') {
+    return () => {};
+  }
+
+  let cancelled = false;
+  let permissionStatus: PermissionStatus | null = null;
+  let detachListener: (() => void) | null = null;
+
+  void navigator.permissions
+    .query({ name: 'geolocation' })
+    .then((status) => {
+      if (cancelled) return;
+      permissionStatus = status;
+      onChange(normalizePermissionState(status.state));
+
+      const handleChange = () => {
+        if (!cancelled) {
+          onChange(normalizePermissionState(status.state));
+        }
+      };
+
+      if (typeof status.addEventListener === 'function') {
+        status.addEventListener('change', handleChange);
+        detachListener = () => {
+          status.removeEventListener('change', handleChange);
+        };
+      } else {
+        const previousOnChange = status.onchange;
+        status.onchange = (event) => {
+          handleChange();
+          previousOnChange?.call(status, event);
+        };
+        detachListener = () => {
+          if (permissionStatus) {
+            permissionStatus.onchange = previousOnChange;
+          }
+        };
+      }
+    })
+    .catch(() => {
+      // Ignore browsers where permissions.query rejects for geolocation.
+    });
+
+  return () => {
+    cancelled = true;
+    detachListener?.();
+    detachListener = null;
+    permissionStatus = null;
+  };
+}
+
+export interface LocationDisabledPillInput {
+  showBoard: boolean;
+  hasActiveGroup: boolean;
+  isPreviewMode: boolean;
+  autoLocationSyncing: boolean;
+  permissionState: GeolocationPermissionState;
+  geoPermissionDenied: boolean;
+  autoLocationFailedReason: LocationIssueReason | null;
+}
+
+export interface LocationDisabledPillState {
+  visible: boolean;
+  label: string;
+  actionLabel: string;
+}
+
+export function resolveLocationDisabledPillState({
+  showBoard,
+  hasActiveGroup,
+  isPreviewMode,
+  autoLocationSyncing,
+  permissionState,
+  geoPermissionDenied,
+  autoLocationFailedReason,
+}: LocationDisabledPillInput): LocationDisabledPillState {
+  if (!showBoard || !hasActiveGroup) {
+    return { visible: false, label: '', actionLabel: '' };
+  }
+
+  if (permissionState === 'denied' || geoPermissionDenied) {
+    return { visible: true, label: 'Location off', actionLabel: 'Enable' };
+  }
+
+  if (isPreviewMode || autoLocationSyncing || !autoLocationFailedReason) {
+    return { visible: false, label: '', actionLabel: '' };
+  }
+
+  if (autoLocationFailedReason === 'unavailable') {
+    return { visible: true, label: 'Location unavailable', actionLabel: 'Retry' };
+  }
+
+  return { visible: true, label: 'Location off', actionLabel: 'Enable' };
+}
+
+export interface LocationHelpStep {
+  title: string;
+  detail: string;
+}
+
+export function getLocationHelpSteps(
+  userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+): LocationHelpStep[] {
+  const ua = userAgent || '';
+  const isIOS =
+    /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && maxTouchPoints > 1);
+  if (isIOS) {
+    return [
+      {
+        title: 'Allow Safari Websites',
+        detail: 'Open Settings → Privacy & Security → Location Services → Safari Websites → While Using.',
+      },
+      {
+        title: 'Allow for this site',
+        detail: 'In Safari, tap aA → Website Settings → Location → Allow, then reopen Weather Friends.',
+      },
+    ];
+  }
+
+  const isFirefox = /Firefox|FxiOS/i.test(ua);
+  if (isFirefox) {
+    return [
+      {
+        title: 'Unblock in Firefox',
+        detail: 'Click the permissions icon on the left side of the address bar and clear the blocked Location setting.',
+      },
+      {
+        title: 'Check system settings',
+        detail: 'Make sure Location Services is turned on for Firefox in macOS or Windows settings.',
+      },
+    ];
+  }
+
+  const isDesktopSafari = /Safari/i.test(ua) && !/Chrome|Chromium|Edg|CriOS|OPR|Arc/i.test(ua);
+  if (isDesktopSafari) {
+    return [
+      {
+        title: 'Allow in Safari',
+        detail: 'Open Safari → Settings for This Website and set Location to Allow.',
+      },
+      {
+        title: 'Check system settings',
+        detail: 'Make sure Location Services is turned on for Safari in System Settings → Privacy & Security.',
+      },
+    ];
+  }
+
+  return [
+    {
+      title: 'Allow in browser',
+      detail: 'Click the site settings icon to the left of the address bar and turn on Location.',
+    },
+    {
+      title: 'Check system settings',
+      detail: 'On macOS or Windows, make sure Location Services is enabled for your browser.',
+    },
+  ];
 }
 
 export function requestForegroundCity(): Promise<CoarseLocation> {
