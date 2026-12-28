@@ -45,6 +45,8 @@ interface FriendCardProps {
   isLoading: boolean;
   isSyncingSelf?: boolean;
   now: Date;
+  initialExpanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   onSetSelfCity?: () => void;
 }
 
@@ -56,9 +58,11 @@ export function FriendCard({
   isLoading,
   isSyncingSelf = false,
   now,
+  initialExpanded = false,
+  onExpandedChange,
   onSetSelfCity,
 }: FriendCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initialExpanded);
 
   const { hasLocation, isSelfUnset, members } = group;
   const presentation = weather
@@ -110,7 +114,9 @@ export function FriendCard({
       return;
     }
     if (canExpand) {
-      setExpanded((prev) => !prev);
+      const next = !expanded;
+      setExpanded(next);
+      onExpandedChange?.(next);
     }
   };
 

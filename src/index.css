@@ -445,6 +445,13 @@ a:focus-visible {
   gap: 11px;
 }
 
+.cards-column {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  min-width: 0;
+}
+
 .friend-card-slot {
   min-width: 0;
 }

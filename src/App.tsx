@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ChevronDown,
@@ -55,7 +55,17 @@ import {
   DEMO_GROUPS,
   DEMO_SELF_UID,
 } from './lib/demoData';
-import { groupMembersByCity, resolveGroupWeather, sortCityGroups } from './lib/cityCards';
+import {
+  getIsTwoColumnLayout,
+  splitIntoColumns,
+  subscribeTwoColumnLayout,
+} from './lib/cardColumns';
+import {
+  groupMembersByCity,
+  resolveGroupWeather,
+  sortCityGroups,
+  type CityWeatherGroup,
+} from './lib/cityCards';
 import {
   BANNER_TRANSITION,
   CARD_LAYOUT_SPRING,
@@ -1137,6 +1147,27 @@ export function App() {
     return sortCityGroups(groups, weatherByCell, sortMode);
   }, [displayedMembers, selfUid, weatherByCell, sortMode]);
 
+  const isTwoColumn = useSyncExternalStore(
+    subscribeTwoColumnLayout,
+    getIsTwoColumnLayout,
+    () => false,
+  );
+  const [expandedCardStore] = useState(() => new Set<string>());
+
+  useEffect(() => {
+    const prefix = `${effectiveActiveGroupId}:`;
+    for (const key of expandedCardStore) {
+      if (!key.startsWith(prefix)) {
+        expandedCardStore.delete(key);
+      }
+    }
+  }, [effectiveActiveGroupId, expandedCardStore]);
+
+  const cardColumns = useMemo(
+    () => (isTwoColumn ? splitIntoColumns(sortedCityGroups, 2) : null),
+    [isTwoColumn, sortedCityGroups],
+  );
+
   const syncedCityCount = useMemo(
     () => sortedCityGroups.filter((group) => group.hasLocation).length,
     [sortedCityGroups],
@@ -1490,6 +1521,39 @@ export function App() {
             ? `${liveMembers.length} ${liveMembers.length === 1 ? 'friend' : 'friends'}${liveMembers.length > 1 && syncedCityCount < liveMembers.length ? cityCountSuffix : ''}`
             : 'No group yet';
 
+  const renderCityCardSlot = (group: CityWeatherGroup) => {
+    const cardKey = `${effectiveActiveGroupId}:${group.id}`;
+    const weather = resolveGroupWeather(group, weatherByCell);
+    return (
+      <m.div
+        key={cardKey}
+        layoutId={`city-card:${cardKey}`}
+        layout="position"
+        transition={CARD_LAYOUT_SPRING}
+        className="friend-card-slot"
+      >
+        <FriendCard
+          group={group}
+          weather={weather}
+          unit={unit}
+          selfUid={selfUid}
+          isLoading={weatherLoading || (!weatherStats && anyMissingWeather)}
+          isSyncingSelf={quickLocating}
+          now={now}
+          initialExpanded={expandedCardStore.has(cardKey)}
+          onExpandedChange={(nextExpanded) => {
+            if (nextExpanded) {
+              expandedCardStore.add(cardKey);
+            } else {
+              expandedCardStore.delete(cardKey);
+            }
+          }}
+          onSetSelfCity={() => void handleQuickGpsSync()}
+        />
+      </m.div>
+    );
+  };
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -1739,29 +1803,22 @@ export function App() {
               </LayoutGroup>
             </div>
 
-            <section className="cards-grid" aria-label="Friends weather overview">
-              {sortedCityGroups.map((group) => {
-                const weather = resolveGroupWeather(group, weatherByCell);
-                return (
-                  <m.div
-                    key={`${effectiveActiveGroupId}:${group.id}`}
-                    layout="position"
-                    transition={CARD_LAYOUT_SPRING}
-                    className="friend-card-slot"
-                  >
-                    <FriendCard
-                      group={group}
-                      weather={weather}
-                      unit={unit}
-                      selfUid={selfUid}
-                      isLoading={weatherLoading || (!weatherStats && anyMissingWeather)}
-                      isSyncingSelf={quickLocating}
-                      now={now}
-                      onSetSelfCity={() => void handleQuickGpsSync()}
-                    />
-                  </m.div>
-                );
-              })}
+            <section
+              className="cards-grid"
+              data-layout={cardColumns ? 'columns' : 'stack'}
+              aria-label="Friends weather overview"
+            >
+              {cardColumns
+                ? cardColumns.map((columnGroups, columnIndex) => (
+                    <div
+                      key={columnIndex}
+                      className="cards-column"
+                      data-column={columnIndex}
+                    >
+                      {columnGroups.map(renderCityCardSlot)}
+                    </div>
+                  ))
+                : sortedCityGroups.map(renderCityCardSlot)}
             </section>
 
             <footer className="board-footnote">
