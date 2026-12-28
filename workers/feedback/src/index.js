@@ -1,18 +1,37 @@
+import {
+  BUCKET_RETENTION_MS,
+  GLOBAL_DAILY_LIMIT,
+  USER_COOLDOWN_SECONDS,
+  USER_DAILY_LIMIT,
+  utcDayKey,
+} from './rateLimiterCore.js';
+
 const GOOGLE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_AUTH_HEADER_BYTES = 8 * 1024;
 const MAX_MESSAGE_LENGTH = 2000;
-const RATE_LIMIT_SECONDS = 30;
 const CLOCK_SKEW_SECONDS = 300;
+const JWKS_MIN_REFRESH_SECONDS = 60;
+const JWKS_MIN_TTL_SECONDS = 300;
+const JWKS_MAX_TTL_SECONDS = 3600;
 const VALID_CATEGORIES = new Set(['general', 'bug', 'idea']);
 const EMAIL_PATTERN = /^[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]+$/;
 
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+};
+
 export class HttpError extends Error {
-  constructor(status, message, code = 'bad_request') {
+  constructor(status, message, code = 'bad_request', retryAfterSeconds = null) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -49,6 +68,7 @@ function buildCorsHeaders(origin, allowed) {
   const headers = {
     Vary: 'Origin',
     'Cache-Control': 'no-store',
+    ...SECURITY_HEADERS,
   };
   if (origin && allowed) {
     headers['Access-Control-Allow-Origin'] = origin;
@@ -64,6 +84,7 @@ function jsonResponse(body, status, corsHeaders, extraHeaders = {}) {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
+      ...SECURITY_HEADERS,
       ...corsHeaders,
       ...extraHeaders,
     },
@@ -96,21 +117,59 @@ function decodeBase64UrlJson(segment) {
   }
 }
 
-async function fetchGoogleJwks(ctx, { bypassCache = false } = {}) {
-  const cache = typeof caches !== 'undefined' ? caches.default : null;
+function parseMaxAgeSeconds(cacheControlHeader) {
+  if (typeof cacheControlHeader !== 'string') return JWKS_MAX_TTL_SECONDS;
+  const match = cacheControlHeader.match(/(?:^|,)\s*max-age=(\d+)/i);
+  if (!match) return JWKS_MAX_TTL_SECONDS;
+  const parsed = Number(match[1]);
+  if (!Number.isFinite(parsed)) return JWKS_MAX_TTL_SECONDS;
+  return Math.max(JWKS_MIN_TTL_SECONDS, Math.min(JWKS_MAX_TTL_SECONDS, parsed));
+}
+
+function resolveCache(cacheOverride) {
+  return cacheOverride !== undefined
+    ? cacheOverride
+    : typeof caches !== 'undefined'
+      ? caches.default
+      : null;
+}
+
+export async function fetchGoogleJwks(
+  ctx,
+  {
+    bypassCache = false,
+    cacheOverride = undefined,
+    fetchImpl = fetch,
+    nowSec = Math.floor(Date.now() / 1000),
+  } = {},
+) {
+  const cache = resolveCache(cacheOverride);
   const cacheRequest = new Request(GOOGLE_JWKS_URL, { method: 'GET' });
 
-  if (cache && !bypassCache) {
+  let cachedKeys = null;
+  let cachedFetchedAtSec = 0;
+  if (cache) {
     const cached = await cache.match(cacheRequest);
     if (cached) {
+      cachedFetchedAtSec = Number(cached.headers.get('X-Jwks-Fetched-At') || '0');
       const data = await cached.json();
       if (Array.isArray(data?.keys)) {
-        return data.keys;
+        cachedKeys = data.keys;
       }
     }
   }
 
-  const response = await fetch(GOOGLE_JWKS_URL, {
+  if (cachedKeys) {
+    if (!bypassCache) {
+      return cachedKeys;
+    }
+    // Cooldown prevents unauthenticated unknown-kid floods from forcing live Google fetches.
+    if (cachedFetchedAtSec > 0 && nowSec - cachedFetchedAtSec < JWKS_MIN_REFRESH_SECONDS) {
+      return cachedKeys;
+    }
+  }
+
+  const response = await fetchImpl(GOOGLE_JWKS_URL, {
     method: 'GET',
     headers: { Accept: 'application/json' },
   });
@@ -118,18 +177,19 @@ async function fetchGoogleJwks(ctx, { bypassCache = false } = {}) {
     throw new HttpError(503, 'Could not verify sign-in right now. Please try again.', 'jwks_unavailable');
   }
 
-  const cloneForCache = cache ? response.clone() : null;
+  const ttlSeconds = parseMaxAgeSeconds(response.headers.get('Cache-Control'));
   const data = await response.json();
   if (!Array.isArray(data?.keys)) {
     throw new HttpError(503, 'Could not verify sign-in right now. Please try again.', 'jwks_invalid');
   }
 
-  if (cache && cloneForCache) {
-    const cacheable = new Response(cloneForCache.body, {
+  if (cache) {
+    const cacheable = new Response(JSON.stringify({ keys: data.keys }), {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': `public, max-age=${ttlSeconds}`,
+        'X-Jwks-Fetched-At': String(nowSec),
       },
     });
     if (ctx && typeof ctx.waitUntil === 'function') {
@@ -146,6 +206,9 @@ export async function verifyFirebaseIdToken(token, projectId, options = {}) {
   if (!token || typeof token !== 'string') {
     throw new HttpError(401, 'Sign in to submit feedback.', 'missing_token');
   }
+  if (token.length > MAX_AUTH_HEADER_BYTES) {
+    throw new HttpError(401, 'Invalid authentication token.', 'invalid_token');
+  }
   if (!projectId) {
     throw new HttpError(500, 'Feedback service is not configured.', 'missing_project_id');
   }
@@ -159,7 +222,7 @@ export async function verifyFirebaseIdToken(token, projectId, options = {}) {
   const header = decodeBase64UrlJson(headerSeg);
   const payload = decodeBase64UrlJson(payloadSeg);
 
-  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid || header.kid.length > 128) {
     throw new HttpError(401, 'Invalid authentication token.', 'invalid_header');
   }
 
@@ -182,7 +245,15 @@ export async function verifyFirebaseIdToken(token, projectId, options = {}) {
     throw new HttpError(401, 'Invalid authentication token.', 'invalid_auth_time');
   }
 
-  const getJwks = options.getJwks || ((opts) => fetchGoogleJwks(options.ctx, opts));
+  const getJwks =
+    options.getJwks ||
+    ((opts) =>
+      fetchGoogleJwks(options.ctx, {
+        ...opts,
+        cacheOverride: options.jwksCache,
+        fetchImpl: options.fetchImpl,
+        nowSec,
+      }));
   let keys = await getJwks({ bypassCache: false });
   let jwk = keys.find((candidate) => candidate && candidate.kid === header.kid);
 
@@ -216,7 +287,7 @@ export async function verifyFirebaseIdToken(token, projectId, options = {}) {
 
   return {
     uid: payload.sub,
-    email: typeof payload.email === 'string' ? payload.email.trim() : '',
+    email: typeof payload.email === 'string' ? sanitizeSingleLine(payload.email, 254) : '',
     emailVerified: payload.email_verified === true,
     name: typeof payload.name === 'string' ? payload.name.trim() : '',
   };
@@ -229,6 +300,20 @@ function sanitizeSingleLine(value, maxLength) {
     cleaned += code < 0x20 || code === 0x7f ? ' ' : ch;
   }
   return cleaned.replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
+function sanitizeAllowedAppUrl(rawUrl, env) {
+  const cleaned = sanitizeSingleLine(rawUrl, 120);
+  if (!cleaned) return '';
+  try {
+    const parsed = new URL(cleaned);
+    if (!isAllowedOrigin(parsed.origin, env)) {
+      return '';
+    }
+    return `${parsed.origin}${parsed.pathname}`.slice(0, 120);
+  } catch {
+    return '';
+  }
 }
 
 function escapeHtml(value) {
@@ -292,7 +377,7 @@ async function readBoundedJson(request) {
   }
 }
 
-export function parseAndValidatePayload(raw) {
+export function parseAndValidatePayload(raw, env = {}) {
   const message =
     typeof raw.message === 'string'
       ? raw.message.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
@@ -319,7 +404,7 @@ export function parseAndValidatePayload(raw) {
     tempUnit: rawContext.tempUnit === 'C' ? 'C' : rawContext.tempUnit === 'F' ? 'F' : '',
     standalonePwa: typeof rawContext.standalonePwa === 'boolean' ? rawContext.standalonePwa : null,
     viewport: sanitizeSingleLine(rawContext.viewport, 32),
-    appUrl: sanitizeSingleLine(rawContext.appUrl, 120),
+    appUrl: sanitizeAllowedAppUrl(rawContext.appUrl, env),
   };
 
   return { message, category, context };
@@ -337,7 +422,8 @@ export function buildFeedbackEmail({
   const toEmail = sanitizeSingleLine(env.TO_EMAIL || 'ariz.chang@gmail.com', 120);
 
   const senderName = sanitizeSingleLine(claims.name, 60);
-  const senderEmail = EMAIL_PATTERN.test(claims.email) ? claims.email : '';
+  const cleanEmail = sanitizeSingleLine(claims.email, 254);
+  const senderEmail = EMAIL_PATTERN.test(cleanEmail) ? cleanEmail : '';
   const senderLabel = senderName || senderEmail || `User ${claims.uid.slice(0, 8)}`;
 
   const categoryLabel =
@@ -423,51 +509,81 @@ export function buildFeedbackEmail({
   return emailMessage;
 }
 
-function getRateLimitKey(uid) {
-  return new Request(
-    `https://rate-limit.weather-friends.internal/feedback/${encodeURIComponent(uid)}`,
-    { method: 'GET' },
-  );
-}
+async function enforceIpRateLimit(request, env, options) {
+  const ipLimiter = options.ipRateLimiter ?? env.IP_RATE_LIMITER;
+  if (!ipLimiter || typeof ipLimiter.limit !== 'function') return;
 
-function resolveCache(cacheOverride) {
-  return cacheOverride !== undefined
-    ? cacheOverride
-    : typeof caches !== 'undefined'
-      ? caches.default
-      : null;
-}
-
-async function assertNotRateLimited(uid, cacheOverride) {
-  const cache = resolveCache(cacheOverride);
-  if (!cache) return;
-
-  const existing = await cache.match(getRateLimitKey(uid));
-  if (existing) {
+  const clientIp =
+    sanitizeSingleLine(request.headers.get('CF-Connecting-IP') || 'unknown', 64) || 'unknown';
+  const result = await ipLimiter.limit({ key: `ip:${clientIp}` });
+  if (!result?.success) {
     throw new HttpError(
       429,
-      'You just sent feedback a moment ago. Please wait a few seconds before sending again.',
-      'rate_limited',
+      'Too many requests. Please wait a minute before trying again.',
+      'ip_rate_limited',
+      60,
     );
   }
 }
 
-async function recordRateLimit(uid, ctx, cacheOverride) {
-  const cache = resolveCache(cacheOverride);
-  if (!cache) return;
-
-  const marker = new Response('1', {
-    status: 200,
-    headers: {
-      'Cache-Control': `public, max-age=${RATE_LIMIT_SECONDS}`,
-    },
-  });
-  const key = getRateLimitKey(uid);
-  if (ctx && typeof ctx.waitUntil === 'function') {
-    ctx.waitUntil(cache.put(key, marker));
-  } else {
-    await cache.put(key, marker);
+async function reserveFeedbackQuotas({ uid, nowMs, env, options }) {
+  const rateLimiter = options.rateLimiter ?? env.FEEDBACK_RATE_LIMITER;
+  if (!rateLimiter || typeof rateLimiter.getByName !== 'function') {
+    throw new HttpError(500, 'Rate limiting is not configured.', 'missing_rate_limiter');
   }
+
+  const userDailyLimit =
+    typeof options.userDailyLimit === 'number' ? options.userDailyLimit : USER_DAILY_LIMIT;
+  const userCooldownSeconds =
+    typeof options.userCooldownSeconds === 'number'
+      ? options.userCooldownSeconds
+      : USER_COOLDOWN_SECONDS;
+  const globalDailyLimit =
+    typeof options.globalDailyLimit === 'number' ? options.globalDailyLimit : GLOBAL_DAILY_LIMIT;
+
+  const userStub = rateLimiter.getByName(`user:${uid}`);
+  const userResult = await userStub.consume({
+    nowMs,
+    cooldownSeconds: userCooldownSeconds,
+    dailyLimit: userDailyLimit,
+  });
+
+  if (!userResult.allowed) {
+    const message =
+      userResult.reason === 'daily_limit'
+        ? 'You reached today’s feedback limit. Please try again tomorrow.'
+        : 'You just sent feedback a moment ago. Please wait a minute before sending again.';
+    throw new HttpError(429, message, 'rate_limited', userResult.retryAfterSeconds);
+  }
+
+  const dayKey = userResult.dayKey || utcDayKey(nowMs);
+  const globalStub = rateLimiter.getByName(`global:${dayKey}`);
+  const globalResult = await globalStub.consume({
+    nowMs,
+    cooldownSeconds: 0,
+    dailyLimit: globalDailyLimit,
+    expireAfterMs: BUCKET_RETENTION_MS,
+  });
+
+  if (!globalResult.allowed) {
+    await userStub.refundDaily({ dayKey });
+    throw new HttpError(
+      429,
+      'Feedback is temporarily busy today. Please try again tomorrow.',
+      'global_rate_limited',
+      globalResult.retryAfterSeconds,
+    );
+  }
+
+  return {
+    dayKey,
+    refundAll: async () => {
+      await Promise.allSettled([
+        userStub.refundDaily({ dayKey }),
+        globalStub.refundDaily({ dayKey }),
+      ]);
+    },
+  };
 }
 
 export async function handleFeedbackRequest(request, env, ctx, options = {}) {
@@ -495,38 +611,57 @@ export async function handleFeedbackRequest(request, env, ctx, options = {}) {
     return jsonResponse({ error: 'Origin not allowed.' }, 403, { Vary: 'Origin' });
   }
 
+  let quotaReservation = null;
+
   try {
+    await enforceIpRateLimit(request, env, options);
+
     const authHeader = request.headers.get('Authorization') || '';
+    if (authHeader.length > MAX_AUTH_HEADER_BYTES) {
+      throw new HttpError(401, 'Invalid authentication token.', 'invalid_token');
+    }
     const match = authHeader.match(/^Bearer\s+([^\s]+)$/i);
     if (!match) {
       throw new HttpError(401, 'Sign in to submit feedback.', 'missing_token');
     }
 
+    const nowSec =
+      typeof options.nowSec === 'number' ? options.nowSec : Math.floor(Date.now() / 1000);
+    const nowMs = typeof options.nowMs === 'number' ? options.nowMs : nowSec * 1000;
+
     const claims = await verifyFirebaseIdToken(match[1], env.FIREBASE_PROJECT_ID, {
       ctx,
       getJwks: options.getJwks,
-      nowSec: options.nowSec,
+      jwksCache: options.jwksCache,
+      fetchImpl: options.fetchImpl,
+      nowSec,
     });
 
     const rawBody = await readBoundedJson(request);
-    const payload = parseAndValidatePayload(rawBody);
-
-    await assertNotRateLimited(claims.uid, options.cache);
+    const payload = parseAndValidatePayload(rawBody, env);
 
     if (!env.EMAIL || typeof env.EMAIL.send !== 'function') {
       throw new HttpError(500, 'Email delivery is not configured.', 'missing_email_binding');
     }
+
+    // Reserve per-user cooldown + daily quota and global daily quota atomically BEFORE sending email.
+    quotaReservation = await reserveFeedbackQuotas({
+      uid: claims.uid,
+      nowMs,
+      env,
+      options,
+    });
 
     const emailMessage = buildFeedbackEmail({
       claims,
       payload,
       userAgent: request.headers.get('User-Agent') || '',
       env,
-      submittedAtIso: options.submittedAtIso,
+      submittedAtIso: options.submittedAtIso || new Date(nowMs).toISOString(),
     });
 
     const result = await env.EMAIL.send(emailMessage);
-    await recordRateLimit(claims.uid, ctx, options.cache);
+    quotaReservation = null;
 
     console.log(
       JSON.stringify({
@@ -540,6 +675,15 @@ export async function handleFeedbackRequest(request, env, ctx, options = {}) {
 
     return jsonResponse({ ok: true, messageId: result?.messageId || null }, 200, corsHeaders);
   } catch (error) {
+    if (quotaReservation) {
+      const refundPromise = quotaReservation.refundAll();
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(refundPromise);
+      } else {
+        await refundPromise;
+      }
+    }
+
     if (error instanceof HttpError) {
       console.warn(
         JSON.stringify({
@@ -549,7 +693,10 @@ export async function handleFeedbackRequest(request, env, ctx, options = {}) {
           path: url.pathname,
         }),
       );
-      const extraHeaders = error.status === 429 ? { 'Retry-After': String(RATE_LIMIT_SECONDS) } : {};
+      const extraHeaders =
+        error.status === 429 && error.retryAfterSeconds
+          ? { 'Retry-After': String(error.retryAfterSeconds) }
+          : {};
       return jsonResponse({ error: error.message, code: error.code }, error.status, corsHeaders, extraHeaders);
     }
 

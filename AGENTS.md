@@ -49,12 +49,16 @@ weather-friends/
 │       └── demoData.ts             # Sample friend groups/members for Preview mode
 ├── workers/
 │   └── feedback/
-│       ├── wrangler.jsonc          # Cloudflare Worker config (send_email binding, custom domain, observability)
-│       └── src/index.js            # Feedback Worker verifying Firebase ID tokens & emailing owner via Email Sending
+│       ├── wrangler.jsonc          # Cloudflare Worker config (SQLite DO, IP ratelimits, send_email, custom domain, observability)
+│       └── src/
+│           ├── worker.js           # Workers entrypoint exporting FeedbackRateLimiter SQLite Durable Object & fetch handler
+│           ├── index.js            # Request handler: RS256 Firebase ID token verification, JWKS cooldown, atomic quotas, email builder
+│           └── rateLimiterCore.js  # Pure SQLite quota logic & in-memory test double (60s cooldown, 5/day user, 50/day global)
 ├── tests/
 │   ├── feedbackClient.test.ts      # Bun unit tests for feedback endpoint resolution
-│   ├── feedbackWorker.test.ts      # Bun unit tests for Worker CORS, RS256 JWT verification, validation, and email formatting
-│   └── groupSync.test.ts           # Bun unit tests for server-confirmed multi-group subscription logic and invite formatting
+│   ├── feedbackWorker.test.ts      # Bun unit tests for Worker CORS, RS256 JWT, JWKS cooldown, atomic rate limits, and headers
+│   ├── groupSync.test.ts           # Bun unit tests for server-confirmed multi-group sync, photoURL allowlist, and invite tombstones
+│   └── securityHeaders.test.ts     # Bun unit tests for no-referrer meta tag and production CSP directives
 ├── .env.example                    # Template for optional VITE_FIREBASE_* and VITE_FEEDBACK_ENDPOINT variables
 ├── .oxlintrc.json                  # Oxlint config (react, typescript, oxc plugins)
 ├── bun.lock                        # Bun lockfile (used with --frozen-lockfile in CI)
@@ -63,12 +67,12 @@ weather-friends/
 ├── firebase.json                   # Firestore rules/indexes config (hosting block is unused; production uses GitHub Pages)
 ├── firestore.indexes.json          # Composite Firestore indexes (currently empty)
 ├── firestore.rules                 # Audited Firestore security rules enforcing membership, schemas, 5-group cap, and server timestamps
-├── index.html                      # HTML shell with iOS/Android PWA meta tags, safe-area viewport, Inter font
+├── index.html                      # HTML shell with iOS/Android PWA meta tags, no-referrer, safe-area viewport, Inter font
 ├── package.json                    # Scripts and dependencies
 ├── tsconfig.json                   # TypeScript project references root
 ├── tsconfig.app.json               # Strict app compiler config (verbatimModuleSyntax, erasableSyntaxOnly)
 ├── tsconfig.node.json              # Node/Vite config TypeScript settings
-└── vite.config.ts                  # Vite config with configurable VITE_BASE_PATH (defaults to '/')
+└── vite.config.ts                  # Vite config with configurable VITE_BASE_PATH (defaults to '/') and build-time CSP injection
 ```
 
 ## Architecture
@@ -97,13 +101,13 @@ Defined in `firebase-blueprint.json`, enforced in `firestore.rules`, and accesse
 
 | Path | Access | Purpose |
 | :--- | :--- | :--- |
-| `/users/{uid}` | Owner only (`list` denied) | Private user profile (`displayName`, `avatarEmoji`, optional `https://` `photoURL`, `groupIds` array capped at 5 unique IDs, fallback `groupId`, `tempUnit`, `updatedAt`). |
-| `/invites/{code}` | `get` by any signed-in user; `list`/`update` denied; `delete` by active group owner atomically with group `deletedAt` tombstone | Single-document lookup mapping a 6–8 char uppercase code to `groupId` + `groupName` without allowing group enumeration. |
-| `/groups/{groupId}` | Active group members (`get`), or tracked former members after `deletedAt` (`get`); active owner (`update` `name` or one-way `deletedAt` tombstone); `list`/`delete` denied | Group metadata (`name`, immutable `inviteCode`, `createdBy`, `createdAt`, optional immutable `deletedAt`). Client `delete` remains denied to prevent orphaned-subcollection hijacking; owner deletion atomically deletes `/invites/{code}`, deletes the owner member doc, sets `deletedAt`, and updates the owner's `/users/{uid}`, then hard-deletes remaining `/members/*` docs while online/returning members automatically self-prune stale slots. |
-| `/groups/{groupId}/members/{memberUid}` | Active group members (`get`/`list`); self (`create`/`update` on active group); self with atomic `/users/{uid}` cleanup or group creator for other members after `deletedAt` tombstone (`delete`) | Member profile & coarse city location (`city`, `country`, `lat`, `lon`, `locationSource`, immutable `uid`/`role`/`inviteCode`/`joinedAt`, `updatedAt`). |
+| `/users/{uid}` | Owner only (`list` denied) | Private user profile (`displayName`, `avatarEmoji`, optional `https://lh<N>.googleusercontent.com/...` `photoURL`, `groupIds` array capped at 5 unique IDs, fallback `groupId`, `tempUnit`, `updatedAt`). |
+| `/invites/{code}` | `get` by signed-in user for active/absent codes (plus creator after `deletedAt`); `list`/`delete` denied; `update` by active group owner strictly for one-way `deletedAt` tombstone atomically with group deletion | Single-document lookup mapping a 6–8 char uppercase code to `groupId` + `groupName` without allowing group enumeration or deleted-code squatting. |
+| `/groups/{groupId}` | Active group members (`get`), or tracked former members after `deletedAt` (`get`); active owner (`update` `name` or one-way `deletedAt` tombstone); `list`/`delete` denied | Group metadata (`name`, immutable `inviteCode`, `createdBy`, `createdAt`, optional immutable `deletedAt`). Client `delete` remains denied to prevent orphaned-subcollection hijacking; owner deletion atomically tombstones `/invites/{code}`, deletes the owner member doc, sets `deletedAt`, and updates the owner's `/users/{uid}`, then hard-deletes remaining `/members/*` docs while online/returning members automatically self-prune stale slots. |
+| `/groups/{groupId}/members/{memberUid}` | Active group members (`get`/`list`); self (`create`/`update` on active group); self with atomic `/users/{uid}` cleanup (non-owners, or owner atomically with group `deletedAt` tombstone) or group creator for other members after `deletedAt` tombstone (`delete`) | Member profile & coarse city location (`city`, `country`, `lat`, `lon`, `locationSource`, immutable `uid`/`role`/`inviteCode`/`joinedAt`, `updatedAt`). |
 
 **Atomic mutations & server-confirmation invariant (critical):**
-- `createFriendGroup`, `joinFriendGroupByCode`, `leaveFriendGroup`, `deleteFriendGroup`, and `pruneDeletedGroups` use atomic `writeBatch` commits. `firestore.rules` validates cross-document consistency using `existsAfter()` / `getAfter()`, enforces the 5-group cap on both `/users/{uid}` and `/groups/{groupId}/members/{memberUid}`, requires `!existsAfter()` membership cleanup whenever group IDs are removed on `/users/{uid}` update/delete, requires atomic invite + owner-member + profile cleanup when tombstoning `/groups/{groupId}` with `deletedAt`, and enforces `updatedAt == request.time` (and `createdAt` / `joinedAt` / `deletedAt == request.time`).
+- `createFriendGroup`, `joinFriendGroupByCode`, `leaveFriendGroup`, `deleteFriendGroup`, and `pruneDeletedGroups` use atomic `writeBatch` commits. `firestore.rules` validates cross-document consistency using `existsAfter()` / `getAfter()`, enforces the 5-group cap on both `/users/{uid}` and `/groups/{groupId}/members/{memberUid}`, requires `!existsAfter()` membership cleanup whenever group IDs are removed on `/users/{uid}` update/delete, requires atomic invite tombstone + owner-member + profile cleanup when tombstoning `/groups/{groupId}` with `deletedAt`, and enforces `updatedAt == request.time` (and `createdAt` / `joinedAt` / `deletedAt == request.time`).
 - Firestore fires local optimistic snapshots (`metadata.hasPendingWrites: true`) on `users/{uid}` *before* the server finishes committing `groups/{groupId}/members/{uid}`. Subscribing to a newly added group during that window triggers `PERMISSION_DENIED` and permanently kills the listener.
 - **How this is prevented:** `subscribeToUserProfile()` uses `{ includeMetadataChanges: true }`. `App.tsx` gates group/member subscriptions on `confirmedGroupIds`, detaches leaving/deleting-group listeners before committing deletes, sets `pendingGroupMutationRef` while a batch is in flight, and passes profile updates through `resolveConfirmedGroupIds()` (tested in `tests/groupSync.test.ts`). Preserve this flow whenever modifying group membership logic.
 

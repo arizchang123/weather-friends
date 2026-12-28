@@ -85,7 +85,7 @@ function GroupsDrawerBody({
     e.preventDefault();
     const cleaned = normalizeInviteCode(joinCode);
     if (cleaned.length < 6) {
-      setError('Enter a 6-character invite code.');
+      setError('Enter a 6–8 character invite code.');
       return;
     }
     dismissActiveInput();

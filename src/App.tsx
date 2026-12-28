@@ -1488,7 +1488,7 @@ export function App() {
         throw new Error(`You can belong to up to ${MAX_GROUPS_PER_USER} groups.`);
       }
       const cleanName = groupName.trim().slice(0, 40) || 'Weather Friends';
-      const code = generateInviteCode(6);
+      const code = generateInviteCode(8);
       const id = `demo-${Date.now()}`;
       const nowMs = Date.now();
       const newGroup: FriendGroup = {

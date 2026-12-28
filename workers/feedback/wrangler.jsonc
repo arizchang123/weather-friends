@@ -1,8 +1,8 @@
 {
   "$schema": "https://developers.cloudflare.com/workers/wrangler/configuration/schema.json",
   "name": "weather-friends-feedback",
-  "main": "src/index.js",
-  "compatibility_date": "2026-12-27",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-28",
   "workers_dev": false,
   "routes": [
     {
@@ -22,9 +22,33 @@
       "head_sampling_rate": 1
     }
   },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "FEEDBACK_RATE_LIMITER",
+        "class_name": "FeedbackRateLimiter"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["FeedbackRateLimiter"]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "IP_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 20,
+        "period": 60
+      }
+    }
+  ],
   "vars": {
     "ALLOWED_ORIGINS": "https://weather.arizchang.com",
-    "ALLOW_LOCALHOST": "true",
+    "ALLOW_LOCALHOST": "false",
     "FIREBASE_PROJECT_ID": "weather-friends-4c3e7",
     "FROM_EMAIL": "weather-friends@arizchang.com",
     "FROM_NAME": "Weather Friends",

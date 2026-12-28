@@ -158,37 +158,19 @@ function GroupSheetBody({
     if (!activeGroup) return null;
     if (isGroupOwner) {
       return (
-        <>
-          {memberCount > 1 && (
-            <button
-              type="button"
-              id="btn-leave-group"
-              className="action-btn secondary"
-              onClick={handleLeave}
-              disabled={busy}
-            >
-              {busyAction === 'leave' ? (
-                <Loader2 size={15} className="spin" />
-              ) : (
-                <LogOut size={15} />
-              )}
-              <span>{busyAction === 'leave' ? 'Leaving…' : 'Leave group'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            id="btn-delete-group"
-            className="action-btn danger"
-            onClick={() => {
-              setError(null);
-              onChangeView('confirm-delete');
-            }}
-            disabled={busy}
-          >
-            <Trash2 size={15} />
-            <span>Delete group</span>
-          </button>
-        </>
+        <button
+          type="button"
+          id="btn-delete-group"
+          className="action-btn danger"
+          onClick={() => {
+            setError(null);
+            onChangeView('confirm-delete');
+          }}
+          disabled={busy}
+        >
+          <Trash2 size={15} />
+          <span>Delete group</span>
+        </button>
       );
     }
 

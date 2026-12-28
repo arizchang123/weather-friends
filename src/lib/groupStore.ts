@@ -27,13 +27,22 @@ import { roundCoord } from './geo';
 export const MAX_GROUPS_PER_USER = 5;
 
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const TRUSTED_PHOTO_HOST_RE = /^lh[0-9]+\.googleusercontent\.com$/;
+const TRUSTED_PHOTO_URL_RE =
+  /^https:\/\/lh[0-9]+\.googleusercontent\.com\/[A-Za-z0-9_.~/%+:=?-]+$/;
 
-export function generateInviteCode(length = 6): string {
-  const bytes = new Uint8Array(length);
-  crypto.getRandomValues(bytes);
+export function generateInviteCode(length = 8): string {
+  const alphabetLen = INVITE_ALPHABET.length;
+  const maxUnbiased = 256 - (256 % alphabetLen);
   let code = '';
-  for (let i = 0; i < length; i += 1) {
-    code += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  while (code.length < length) {
+    const bytes = new Uint8Array(Math.max(16, (length - code.length) * 2));
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length && code.length < length; i += 1) {
+      if (bytes[i] < maxUnbiased) {
+        code += INVITE_ALPHABET[bytes[i] % alphabetLen];
+      }
+    }
   }
   return code;
 }
@@ -49,6 +58,9 @@ export function formatInviteCodeDisplay(code: string): string {
   const clean = normalizeInviteCode(code);
   if (clean.length === 6) {
     return `${clean.slice(0, 3)}-${clean.slice(3)}`;
+  }
+  if (clean.length === 8) {
+    return `${clean.slice(0, 4)}-${clean.slice(4)}`;
   }
   return clean;
 }
@@ -119,10 +131,29 @@ function defaultDisplayName(user: User): string {
   return name.slice(0, 40) || 'Friend';
 }
 
-function sanitizePhotoUrl(raw?: string | null): string {
+export function sanitizePhotoUrl(raw?: string | null): string {
   if (!raw) return '';
-  const trimmed = raw.trim().slice(0, 512);
-  return trimmed.startsWith('https://') ? trimmed : '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port ||
+      !TRUSTED_PHOTO_HOST_RE.test(parsed.hostname)
+    ) {
+      return '';
+    }
+    const normalized = parsed.toString();
+    if (normalized.length > 512 || !TRUSTED_PHOTO_URL_RE.test(normalized)) {
+      return '';
+    }
+    return normalized;
+  } catch {
+    return '';
+  }
 }
 
 export async function ensureUserProfile(
@@ -277,7 +308,7 @@ export async function createFriendGroup(
   const groupName = rawGroupName.trim().slice(0, 40) || 'Weather Friends';
   const groupRef = doc(collection(db, 'groups'));
   const groupId = groupRef.id;
-  const inviteCode = generateInviteCode(6);
+  const inviteCode = generateInviteCode(8);
   const nextGroupIds = [...currentGroupIds, groupId];
 
   const inviteRef = doc(db, 'invites', inviteCode);
@@ -359,17 +390,24 @@ export async function joinFriendGroupByCode(
   const initialLocation = options?.initialLocation;
   const code = normalizeInviteCode(rawCode);
   if (!/^[A-Z0-9]{6,8}$/.test(code)) {
-    throw new Error('Enter a valid 6-character invite code.');
+    throw new Error('Enter a valid 6–8 character invite code.');
   }
 
   let inviteSnap;
   try {
     inviteSnap = await getDoc(doc(db, 'invites', code));
   } catch (error) {
+    const errCode =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (errCode === 'permission-denied') {
+      throw new Error('Invite code not found. Double-check the code with your friend.');
+    }
     handleFirestoreError(error, OperationType.GET, `invites/${code}`);
   }
 
-  if (!inviteSnap.exists()) {
+  if (!inviteSnap.exists() || inviteSnap.data().deletedAt != null) {
     throw new Error('Invite code not found. Double-check the code with your friend.');
   }
 
@@ -569,15 +607,18 @@ export async function deleteFriendGroup(
     currentGroupId,
   );
 
-  // Step 1: While still an active owner, check whether the invite document exists and
+  // Step 1: While still an active owner, check whether an active invite document exists and
   // capture the list of other member UIDs to clean up after tombstoning.
   const inviteCode = normalizeInviteCode(group.inviteCode);
   const inviteRef = inviteCode ? doc(db, 'invites', inviteCode) : null;
-  let inviteExists = false;
+  let activeInviteExists = false;
   if (inviteRef) {
     try {
       const inviteSnap = await getDoc(inviteRef);
-      inviteExists = inviteSnap.exists() && inviteSnap.data().groupId === groupId;
+      activeInviteExists =
+        inviteSnap.exists() &&
+        inviteSnap.data().groupId === groupId &&
+        inviteSnap.data().deletedAt == null;
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, `invites/${inviteCode}`);
     }
@@ -594,15 +635,17 @@ export async function deleteFriendGroup(
     handleFirestoreError(error, OperationType.LIST, `groups/${groupId}/members`);
   }
 
-  // Step 2: Atomically deactivate the group in a single batch — delete /invites/{code}
-  // (if present), delete the owner's member doc, set immutable deletedAt tombstone on
-  // /groups/{groupId}, and remove groupId from the owner's profile.
+  // Step 2: Atomically deactivate the group in a single batch — tombstone /invites/{code}
+  // (if active, locking the code permanently against squatting), delete the owner's member doc,
+  // set immutable deletedAt tombstone on /groups/{groupId}, and remove groupId from the owner's profile.
   // Because deletedAt is written atomically before removing other members, online members
   // immediately receive the tombstone without a PERMISSION_DENIED race window and can
   // always self-prune cleanly even if Step 3 is interrupted.
   const tombstoneBatch = writeBatch(db);
-  if (inviteRef && inviteExists) {
-    tombstoneBatch.delete(inviteRef);
+  if (inviteRef && activeInviteExists) {
+    tombstoneBatch.update(inviteRef, {
+      deletedAt: serverTimestamp(),
+    });
   }
   tombstoneBatch.delete(doc(db, 'groups', groupId, 'members', uid));
   tombstoneBatch.update(doc(db, 'groups', groupId), {

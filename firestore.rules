@@ -5,7 +5,7 @@ rules_version = '2';
 //     uid: string (required, immutable, == uid, size <= 128),
 //     displayName: string (required, 1..40),
 //     avatarEmoji: string (required, 1..16),
-//     photoURL: string (optional, empty or https:// URL, size <= 512),
+//     photoURL: string (optional, empty or https://lh<N>.googleusercontent.com/... URL, size <= 512),
 //     groupId: string (required, empty when groupIds is empty, else in groupIds; legacy docs without groupIds: empty or valid doc ID),
 //     groupIds: list<string> (required on create, cannot be removed once set; 0..5 unique valid doc IDs matching /^[A-Za-z0-9_-]{1,64}$/, verified members on addition and verified member cleanup on removal),
 //     tempUnit: string (required, 'F' or 'C'),
@@ -15,7 +15,8 @@ rules_version = '2';
 //     groupId: string (required, immutable, valid doc ID, matches group createdBy caller with same inviteCode and name),
 //     groupName: string (required, immutable, 1..40, must match parent group.name),
 //     createdBy: string (required, immutable, == request.auth.uid, size <= 128),
-//     createdAt: timestamp (required, immutable, == request.time)
+//     createdAt: timestamp (required, immutable, == request.time),
+//     deletedAt: timestamp (optional, absent on create, immutable once set, == request.time on owner group soft-delete)
 // - Collection /groups/{groupId} (ID: valid doc ID matching /^[A-Za-z0-9_-]{1,64}$/) ->
 //     name: string (required, 1..40),
 //     inviteCode: string (required, immutable, ^[A-Z0-9]{6,8}$),
@@ -26,7 +27,7 @@ rules_version = '2';
 //     uid: string (required, immutable, == memberUid, size <= 128),
 //     displayName: string (required, 1..40),
 //     avatarEmoji: string (required, 1..16),
-//     photoURL: string (optional, empty or https:// URL, size <= 512),
+//     photoURL: string (optional, empty or https://lh<N>.googleusercontent.com/... URL, size <= 512),
 //     role: string (required, immutable, 'owner' only for group.createdBy else 'member'),
 //     inviteCode: string (required, immutable, must equal parent group.inviteCode AND match active /invites/{code}),
 //     city: string (required, 0..80; empty when locationSource == 'unset', non-empty otherwise),
@@ -45,11 +46,11 @@ rules_version = '2';
 //       all added groupIds verified members via existsAfter; all removed groupIds verified deleted from /groups/{gid}/members/{uid} via !existsAfter);
 //     delete: owner only while doc exists and all tracked /groups/{gid}/members/{uid} memberships are cleaned up via !existsAfter
 // - /invites/{code}:
-//     get: any signed-in user (single-code lookup); list: denied (no enumeration);
+//     get: any signed-in user for active or non-existent codes (plus creator after deletedAt); list: denied (no enumeration);
 //     create: creator of new group or active group owner (validated against getAfter active group doc for createdBy, inviteCode, name;
-//       caller must be an active member after batch; createdAt == request.time);
-//     update: denied;
-//     delete: active group owner only when atomically tombstoning the target group with deletedAt (guarded on resource != null)
+//       caller must be an active member after batch; no deletedAt; createdAt == request.time);
+//     update: active group owner only for one-way deletedAt tombstone atomically with group deletedAt;
+//     delete: denied from clients (prevents reclaiming/squatting previously used invite codes)
 // - /groups/{groupId}:
 //     get: active group members, OR former members whose /users/{uid} still tracks groupId after deletedAt is set (enables automatic stale-slot cleanup);
 //     list: denied;
@@ -57,16 +58,17 @@ rules_version = '2';
 //     update: active group owner only while group is active (!('deletedAt' in resource.data)):
 //       either rename (affectedKeys().hasOnly(['name'])),
 //       or soft-delete tombstone (affectedKeys().hasOnly(['deletedAt']), deletedAt == request.time,
-//         invite code deleted or no longer pointing to groupId via getAfter, !existsAfter owner member deletion, and owner /users/{uid} removal);
+//         invite code tombstoned with deletedAt or absent/reassigned via getAfter, !existsAfter owner member deletion, and owner /users/{uid} removal);
 //     delete: denied from clients (prevents orphaned subcollection hijacking; tombstones permanently lock the groupId)
 // - /groups/{groupId}/members/{memberUid}:
 //     get/list: active (non-deleted) group members only;
-//     create: self only with valid groupId, active (non-deleted) parent group, active /invites/{code} pointing to groupId AND matching parent group.inviteCode
+//     create: self only with valid groupId, active (non-deleted) parent group, active (non-deleted) /invites/{code} pointing to groupId AND matching parent group.inviteCode
 //       verified via getAfter, atomic tracking in /users/{memberUid}.groupIds (capped at 5) via getAfter
 //       (owner role only for group.createdBy; joinedAt == updatedAt == request.time);
 //     update: self only while parent group is active (displayName, avatarEmoji, photoURL, city, country, lat, lon, locationSource, updatedAt;
 //       uid, role, inviteCode, joinedAt immutable; updatedAt == request.time);
-//     delete: self with atomic /users/{memberUid} removal (!userTracksGroupAfter), or group creator for other members after deletedAt tombstone
+//     delete: self with atomic /users/{memberUid} removal (!userTracksGroupAfter) and (non-owner OR group tombstoned with deletedAt),
+//       or group creator for other members after deletedAt tombstone
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -98,7 +100,8 @@ service cloud.firestore {
       return !('photoURL' in data)
         || (data.photoURL is string
           && data.photoURL.size() <= 512
-          && (data.photoURL == '' || data.photoURL.matches('^https://.*')));
+          && (data.photoURL == ''
+            || data.photoURL.matches('^https://lh[0-9]+[.]googleusercontent[.]com/[A-Za-z0-9_.~/%+:=?-]+$')));
     }
 
     function isValidInviteCode(code) {
@@ -200,6 +203,13 @@ service cloud.firestore {
         && 'deletedAt' in get(/databases/$(database)/documents/groups/$(groupId)).data;
     }
 
+    function canSelfDeleteMember(groupId) {
+      return !exists(/databases/$(database)/documents/groups/$(groupId))
+        || get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy != request.auth.uid
+        || !existsAfter(/databases/$(database)/documents/groups/$(groupId))
+        || 'deletedAt' in getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+    }
+
     function callerTracksGroup(groupId) {
       return isAuthenticated()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -250,7 +260,7 @@ service cloud.firestore {
 
     function isValidInvite(data, code) {
       return hasRequiredFields(data, ['code', 'groupId', 'groupName', 'createdBy', 'createdAt'])
-        && hasOnlyAllowedFields(data, ['code', 'groupId', 'groupName', 'createdBy', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['code', 'groupId', 'groupName', 'createdBy', 'createdAt', 'deletedAt'])
         && isValidInviteCode(code)
         && data.code == code
         && isValidDocId(data.groupId)
@@ -260,7 +270,8 @@ service cloud.firestore {
         && data.createdBy is string
         && data.createdBy.size() >= 1
         && data.createdBy.size() <= 128
-        && data.createdAt is timestamp;
+        && data.createdAt is timestamp
+        && (!('deletedAt' in data) || data.deletedAt is timestamp);
     }
 
     function isValidLocationFields(data) {
@@ -363,10 +374,15 @@ service cloud.firestore {
     }
 
     match /invites/{code} {
-      allow get: if isAuthenticated() && isValidInviteCode(code);
+      allow get: if isAuthenticated()
+        && isValidInviteCode(code)
+        && (resource == null
+          || !('deletedAt' in resource.data)
+          || resource.data.createdBy == request.auth.uid);
       allow list: if false;
       allow create: if isAuthenticated()
         && isValidInvite(request.resource.data, code)
+        && !('deletedAt' in request.resource.data)
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt == request.time
         && (!exists(/databases/$(database)/documents/groups/$(request.resource.data.groupId))
@@ -377,11 +393,17 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.createdBy == request.auth.uid
         && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.inviteCode == code
         && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.name == request.resource.data.groupName;
-      allow update: if false;
-      allow delete: if resource != null
+      allow update: if resource != null
+        && !('deletedAt' in resource.data)
         && isGroupOwner(resource.data.groupId)
+        && isValidInvite(request.resource.data, code)
+        && areImmutableFieldsUnchanged(['code', 'groupId', 'groupName', 'createdBy', 'createdAt'])
+        && 'deletedAt' in request.resource.data
+        && request.resource.data.deletedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedAt'])
         && existsAfter(/databases/$(database)/documents/groups/$(resource.data.groupId))
         && 'deletedAt' in getAfter(/databases/$(database)/documents/groups/$(resource.data.groupId)).data;
+      allow delete: if false;
     }
 
     match /groups/{groupId} {
@@ -414,7 +436,8 @@ service cloud.firestore {
             && request.resource.data.deletedAt == request.time
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedAt'])
             && (!existsAfter(/databases/$(database)/documents/invites/$(resource.data.inviteCode))
-              || getAfter(/databases/$(database)/documents/invites/$(resource.data.inviteCode)).data.groupId != groupId)
+              || getAfter(/databases/$(database)/documents/invites/$(resource.data.inviteCode)).data.groupId != groupId
+              || 'deletedAt' in getAfter(/databases/$(database)/documents/invites/$(resource.data.inviteCode)).data)
             && !existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid))
             && !userTracksGroupAfter(request.auth.uid, groupId))
         );
@@ -430,6 +453,7 @@ service cloud.firestore {
           && existsAfter(/databases/$(database)/documents/groups/$(groupId))
           && !('deletedAt' in getAfter(/databases/$(database)/documents/groups/$(groupId)).data)
           && existsAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode))
+          && !('deletedAt' in getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data)
           && getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.groupId == groupId
           && request.resource.data.inviteCode == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.inviteCode
           && userTracksGroupAfter(memberUid, groupId)
@@ -452,7 +476,9 @@ service cloud.firestore {
             'locationSource',
             'updatedAt'
           ]);
-        allow delete: if (isOwner(memberUid) && !userTracksGroupAfter(memberUid, groupId))
+        allow delete: if (isOwner(memberUid)
+            && !userTracksGroupAfter(memberUid, groupId)
+            && canSelfDeleteMember(groupId))
           || (canOwnerDeleteMember(groupId) && request.auth.uid != memberUid);
       }
     }

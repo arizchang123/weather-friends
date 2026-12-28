@@ -22,7 +22,8 @@
         },
         "photoURL": {
           "type": "string",
-          "description": "Optional Google profile photo URL.",
+          "description": "Optional Google profile photo URL hosted on lh*.googleusercontent.com.",
+          "pattern": "^(|https://lh[0-9]+\\.googleusercontent\\.com/[A-Za-z0-9_.~/%+:=?-]+)$",
           "maxLength": 512
         },
         "groupId": {
@@ -79,6 +80,10 @@
         "createdAt": {
           "type": "string",
           "description": "Server timestamp when the invite was created."
+        },
+        "deletedAt": {
+          "type": "string",
+          "description": "Optional immutable server timestamp set when the parent group is deleted, preventing invite code squatting."
         }
       },
       "required": ["code", "groupId", "groupName", "createdBy", "createdAt"]
@@ -136,7 +141,8 @@
         },
         "photoURL": {
           "type": "string",
-          "description": "Optional profile image URL.",
+          "description": "Optional Google profile photo URL hosted on lh*.googleusercontent.com.",
+          "pattern": "^(|https://lh[0-9]+\\.googleusercontent\\.com/[A-Za-z0-9_.~/%+:=?-]+)$",
           "maxLength": 512
         },
         "role": {
