@@ -1573,7 +1573,7 @@ export function App() {
                   {headerTitle}
                 </span>
                 <span className="group-switcher-chevron" aria-hidden="true">
-                  <ChevronDown size={13} />
+                  <ChevronDown size={16} />
                 </span>
               </span>
               <span className="brand-subtitle">

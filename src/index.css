@@ -155,7 +155,7 @@ a:focus-visible {
   max-width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 5px;
 }
 
 .brand-title {
@@ -213,27 +213,22 @@ a:focus-visible {
 .group-switcher-title-row {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   max-width: 100%;
   min-width: 0;
 }
 
 .group-switcher-chevron {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
   color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background 0.15s ease, color 0.15s ease;
+  margin-top: 1px;
+  transition: color 0.15s ease;
 }
 
 .group-switcher-trigger:hover .group-switcher-chevron {
-  background: var(--bg-surface-hover);
   color: var(--text);
 }
 
