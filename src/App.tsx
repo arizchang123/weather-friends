@@ -25,15 +25,19 @@ import type {
 } from './types';
 import { auth, isFirebaseConfigured, signInWithGoogle, signOutUser } from './lib/firebase';
 import {
+  applyGeolocationPermissionEvent,
+  applyLocationLookupFailure,
+  applyLocationLookupSuccess,
   cellKeyFor,
   GeolocationLookupError,
   getGeolocationPermissionState,
+  INITIAL_LOCATION_PERMISSION_STATUS,
   requestForegroundCity,
   resolveLocationDisabledPillState,
+  shouldProbeLocationOnReturn,
   subscribeGeolocationPermission,
   type GeolocationFailureReason,
-  type GeolocationPermissionState,
-  type LocationIssueReason,
+  type LocationPermissionStatusState,
 } from './lib/geo';
 import {
   createFriendGroup,
@@ -296,15 +300,17 @@ export function App() {
   const lastWeatherFreshAtRef = useRef<number>(0);
   const attemptedLocationKeyRef = useRef<string>('');
   const hasGroupSyncErrorRef = useRef<boolean>(false);
-  const hasSyncedLocationThisSessionRef = useRef<boolean>(false);
-  const prevGeoPermissionRef = useRef<GeolocationPermissionState>('unknown');
   const recoveringLocationRef = useRef<boolean>(false);
+  const quickLocatingRef = useRef<boolean>(false);
+  const locationLookupSeqRef = useRef<number>(0);
   const [settledLocationKey, setSettledLocationKey] = useState('');
-  const [geoPermissionState, setGeoPermissionState] =
-    useState<GeolocationPermissionState>('unknown');
-  const [geoPermissionDenied, setGeoPermissionDenied] = useState(false);
+  const [locationStatus, setLocationStatus] = useState<LocationPermissionStatusState>(
+    INITIAL_LOCATION_PERMISSION_STATUS,
+  );
+  const locationStatusRef = useRef<LocationPermissionStatusState>(
+    INITIAL_LOCATION_PERMISSION_STATUS,
+  );
   const [geoAutoFailedKey, setGeoAutoFailedKey] = useState('');
-  const [geoAutoFailedReason, setGeoAutoFailedReason] = useState<LocationIssueReason | null>(null);
 
   // Sheets, prompts, and subtle feedback
   const [pendingJoinCode, setPendingJoinCode] = useState<string>(readInviteCodeFromUrl);
@@ -319,6 +325,7 @@ export function App() {
   const [groupSheetOpen, setGroupSheetOpen] = useState(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
   const [locationHelpOpen, setLocationHelpOpen] = useState(false);
+  const locationHelpOpenRef = useRef(false);
   const [locationHelpError, setLocationHelpError] = useState<string | null>(null);
   const [syncPromptDismissed, setSyncPromptDismissed] = useState<boolean>(() => {
     try {
@@ -467,11 +474,28 @@ export function App() {
         setLiveMembersByGroupId({});
         setLiveMemberCountsByGroupId({});
         attemptedLocationKeyRef.current = '';
-        hasSyncedLocationThisSessionRef.current = false;
         setSettledLocationKey('');
-        setGeoPermissionDenied(prevGeoPermissionRef.current === 'denied');
         setGeoAutoFailedKey('');
-        setGeoAutoFailedReason(prevGeoPermissionRef.current === 'denied' ? 'denied' : null);
+        locationLookupSeqRef.current += 1;
+        const currentLocationStatus = locationStatusRef.current;
+        const nextLocationStatus: LocationPermissionStatusState =
+          currentLocationStatus.verifiedGranted
+            ? currentLocationStatus
+            : currentLocationStatus.permissionState === 'denied'
+              ? {
+                  permissionState: 'denied',
+                  geoPermissionDenied: currentLocationStatus.geoPermissionDenied,
+                  autoLocationFailedReason: 'denied',
+                  verifiedGranted: false,
+                }
+              : {
+                  ...currentLocationStatus,
+                  geoPermissionDenied: false,
+                  autoLocationFailedReason: null,
+                };
+        locationStatusRef.current = nextLocationStatus;
+        setLocationStatus(nextLocationStatus);
+        locationHelpOpenRef.current = false;
         setLocationHelpOpen(false);
         setLocationHelpError(null);
         setAuthReady(true);
@@ -933,11 +957,17 @@ export function App() {
   const showBoard =
     !isSessionLoading && !showSignInGate && !showJoinPromptCard && !showGroupErrorCard;
 
+  const selfLocationSource = selfMember?.locationSource ?? null;
+  const locationSyncKey =
+    showBoard && selfMember
+      ? `${openSyncEpoch}:${selfUid}:${effectiveActiveGroupId || 'preview'}`
+      : '';
+
   const selfMemberRef = useRef<FriendMember | null>(selfMember);
   const selfUidRef = useRef(selfUid);
   const showBoardRef = useRef(showBoard);
-  const geoPermissionDeniedRef = useRef(geoPermissionDenied);
-  const locationHelpOpenRef = useRef(locationHelpOpen);
+  const isPreviewModeRef = useRef(isPreviewMode);
+  const locationSyncKeyRef = useRef(locationSyncKey);
   useEffect(() => {
     selfMemberRef.current = selfMember;
     selfUidRef.current = selfUid;
@@ -946,7 +976,8 @@ export function App() {
     pendingJoinCodeRef.current = pendingJoinCode;
     hasGroupSyncErrorRef.current = Boolean(groupSyncError);
     showBoardRef.current = showBoard;
-    geoPermissionDeniedRef.current = geoPermissionDenied;
+    isPreviewModeRef.current = isPreviewMode;
+    locationSyncKeyRef.current = locationSyncKey;
     locationHelpOpenRef.current = locationHelpOpen;
   }, [
     selfMember,
@@ -956,15 +987,10 @@ export function App() {
     pendingJoinCode,
     groupSyncError,
     showBoard,
-    geoPermissionDenied,
+    isPreviewMode,
+    locationSyncKey,
     locationHelpOpen,
   ]);
-
-  const selfLocationSource = selfMember?.locationSource ?? null;
-  const locationSyncKey =
-    showBoard && selfMember
-      ? `${openSyncEpoch}:${selfUid}:${effectiveActiveGroupId || 'preview'}`
-      : '';
 
   // Deduplicated coordinate key signature for fetching Open-Meteo
   const cellSignature = useMemo(() => {
@@ -1092,43 +1118,67 @@ export function App() {
     [isPreviewMode, notify, activeGroupId, user, openGroupsDrawer],
   );
 
+  const commitLocationLookupSuccess = useCallback((syncKeyOverride?: string) => {
+    locationLookupSeqRef.current += 1;
+    const nextStatus = applyLocationLookupSuccess();
+    locationStatusRef.current = nextStatus;
+    setLocationStatus(nextStatus);
+    setGeoAutoFailedKey('');
+    locationHelpOpenRef.current = false;
+    setLocationHelpOpen(false);
+    setLocationHelpError(null);
+    const keyToSettle = syncKeyOverride ?? locationSyncKeyRef.current;
+    if (keyToSettle) {
+      attemptedLocationKeyRef.current = keyToSettle;
+      setSettledLocationKey(keyToSettle);
+    }
+  }, []);
+
+  const commitLocationLookupFailure = useCallback(
+    (reason: GeolocationFailureReason, failedKey?: string) => {
+      const nextStatus = applyLocationLookupFailure(locationStatusRef.current, reason);
+      locationStatusRef.current = nextStatus;
+      setLocationStatus(nextStatus);
+      if (failedKey) {
+        setGeoAutoFailedKey(failedKey);
+      }
+    },
+    [],
+  );
+
   const handleSelectLocation = useCallback(
     async (location: CoarseLocation) => {
-      hasSyncedLocationThisSessionRef.current = true;
-      setGeoPermissionDenied(false);
-      setGeoAutoFailedKey('');
-      setGeoAutoFailedReason(null);
-      setLocationHelpOpen(false);
-      setLocationHelpError(null);
-      if (locationSyncKey) {
-        attemptedLocationKeyRef.current = locationSyncKey;
-        setSettledLocationKey(locationSyncKey);
-      }
+      commitLocationLookupSuccess();
       await applySelfLocation(location);
     },
-    [locationSyncKey, applySelfLocation],
+    [commitLocationLookupSuccess, applySelfLocation],
   );
 
   const recoverLocationAfterGrant = useCallback(
     async (options?: { silentError?: boolean }) => {
-      if (recoveringLocationRef.current || !showBoardRef.current) return;
+      if (recoveringLocationRef.current || quickLocatingRef.current || !showBoardRef.current) {
+        return;
+      }
       recoveringLocationRef.current = true;
       const startedUid = selfUidRef.current;
       const startedGroupId = activeGroupIdRef.current;
+      const seqAtStart = locationLookupSeqRef.current;
       try {
         const coarse = await requestForegroundCity();
-        if (selfUidRef.current !== startedUid || activeGroupIdRef.current !== startedGroupId) {
+        if (
+          locationLookupSeqRef.current !== seqAtStart ||
+          selfUidRef.current !== startedUid ||
+          activeGroupIdRef.current !== startedGroupId
+        ) {
           return;
         }
         await handleSelectLocation(coarse);
       } catch (err) {
+        if (locationLookupSeqRef.current !== seqAtStart) {
+          return;
+        }
         if (err instanceof GeolocationLookupError) {
-          if (err.reason === 'denied') {
-            setGeoPermissionDenied(true);
-            setGeoAutoFailedReason('denied');
-          } else {
-            setGeoAutoFailedReason(err.reason);
-          }
+          commitLocationLookupFailure(err.reason);
           if (!options?.silentError) {
             notify(err.message);
           }
@@ -1137,7 +1187,7 @@ export function App() {
         recoveringLocationRef.current = false;
       }
     },
-    [handleSelectLocation, notify],
+    [commitLocationLookupFailure, handleSelectLocation, notify],
   );
 
   const recoverLocationAfterGrantRef = useRef(recoverLocationAfterGrant);
@@ -1147,58 +1197,106 @@ export function App() {
 
   // Watch live browser geolocation permission changes (e.g. toggling Location in Chrome's address bar)
   useEffect(() => {
-    return subscribeGeolocationPermission((nextState) => {
-      const prevState = prevGeoPermissionRef.current;
-      prevGeoPermissionRef.current = nextState;
-      setGeoPermissionState(nextState);
-
-      if (nextState === 'denied') {
-        hasSyncedLocationThisSessionRef.current = false;
-        setGeoPermissionDenied(true);
-        setGeoAutoFailedReason('denied');
-        return;
+    return subscribeGeolocationPermission((nextState, meta) => {
+      if (meta.source === 'change' && nextState === 'denied') {
+        locationLookupSeqRef.current += 1;
       }
-
-      if (nextState === 'granted') {
-        const wasBlocked = prevState === 'denied' || geoPermissionDeniedRef.current;
-        setGeoPermissionDenied(false);
+      const wasHelpSheetOpen = locationHelpOpenRef.current;
+      const transition = applyGeolocationPermissionEvent(
+        locationStatusRef.current,
+        nextState,
+        meta.source,
+      );
+      locationStatusRef.current = transition.nextState;
+      setLocationStatus(transition.nextState);
+      if (transition.clearAutoFailedKey) {
         setGeoAutoFailedKey('');
-        setGeoAutoFailedReason(null);
-        setLocationHelpError(null);
-        if (locationHelpOpenRef.current) {
-          setLocationHelpOpen(false);
-        }
-        if (wasBlocked && showBoardRef.current) {
-          void recoverLocationAfterGrantRef.current({ silentError: true });
-        }
-        return;
       }
-
-      if (nextState === 'prompt' && (prevState === 'denied' || geoPermissionDeniedRef.current)) {
-        // Permission was reset from Block to Ask: keep pill ready so 1 click triggers native prompt
-        setGeoPermissionDenied(false);
-        setGeoAutoFailedKey('');
+      if (transition.clearHelpError) {
         setLocationHelpError(null);
-        if (!hasSyncedLocationThisSessionRef.current) {
-          setGeoAutoFailedReason('prompt_needed');
-        }
+      }
+      if (transition.closeHelpSheet && wasHelpSheetOpen) {
+        locationHelpOpenRef.current = false;
+        setLocationHelpOpen(false);
+      }
+      const allowAutoRecover =
+        !isPreviewModeRef.current ||
+        selfMemberRef.current?.locationSource === 'gps' ||
+        wasHelpSheetOpen;
+      if (
+        transition.shouldRecover &&
+        allowAutoRecover &&
+        showBoardRef.current &&
+        !quickLocatingRef.current &&
+        !recoveringLocationRef.current
+      ) {
+        void recoverLocationAfterGrantRef.current({ silentError: true });
       }
     });
   }, []);
 
   // Re-check when returning from OS/browser settings while location was blocked or the help sheet is open
   useEffect(() => {
-    const handleSettingsReturn = () => {
+    let wasHidden = document.visibilityState === 'hidden';
+
+    const handleSettingsReturn = (event: Event) => {
+      if (event.type === 'visibilitychange' && document.visibilityState === 'hidden') {
+        wasHidden = true;
+        return;
+      }
       if (document.visibilityState !== 'visible' || !showBoardRef.current) return;
-      if (!geoPermissionDeniedRef.current && !locationHelpOpenRef.current) return;
+
+      const returnedFromBackground = event.type === 'visibilitychange' && wasHidden;
+      if (event.type === 'visibilitychange') {
+        wasHidden = false;
+      }
+
+      if (quickLocatingRef.current || recoveringLocationRef.current) return;
+      const currentStatus = locationStatusRef.current;
+      const isBlocked =
+        currentStatus.permissionState === 'denied' || currentStatus.geoPermissionDenied;
+      const wasHelpSheetOpen = locationHelpOpenRef.current;
+      if (!isBlocked && !wasHelpSheetOpen) return;
+
+      const seqAtStart = locationLookupSeqRef.current;
       void getGeolocationPermissionState().then((permState) => {
-        setGeoPermissionState(permState);
-        if (permState === 'denied') {
-          setGeoPermissionDenied(true);
-          setGeoAutoFailedReason('denied');
+        if (
+          locationLookupSeqRef.current !== seqAtStart ||
+          quickLocatingRef.current ||
+          recoveringLocationRef.current
+        ) {
           return;
         }
-        if (permState === 'granted') {
+        const transition = applyGeolocationPermissionEvent(
+          locationStatusRef.current,
+          permState,
+          'query',
+        );
+        locationStatusRef.current = transition.nextState;
+        setLocationStatus(transition.nextState);
+        if (transition.clearAutoFailedKey) {
+          setGeoAutoFailedKey('');
+        }
+        if (transition.clearHelpError) {
+          setLocationHelpError(null);
+        }
+        if (transition.closeHelpSheet && locationHelpOpenRef.current) {
+          locationHelpOpenRef.current = false;
+          setLocationHelpOpen(false);
+        }
+        const allowAutoRecover =
+          !isPreviewModeRef.current ||
+          selfMemberRef.current?.locationSource === 'gps' ||
+          wasHelpSheetOpen;
+        if (
+          shouldProbeLocationOnReturn({
+            allowAutoRecover,
+            transitionShouldRecover: transition.shouldRecover,
+            returnedFromBackground,
+            queriedPermissionState: permState,
+            locationHelpOpen: wasHelpSheetOpen,
+          })
+        ) {
           void recoverLocationAfterGrantRef.current({ silentError: true });
         }
       });
@@ -1217,8 +1315,8 @@ export function App() {
       locationSyncKey &&
       selfLocationSource &&
       (!isPreviewMode || selfLocationSource === 'gps') &&
-      !geoPermissionDenied &&
-      geoPermissionState !== 'denied' &&
+      !locationStatus.geoPermissionDenied &&
+      locationStatus.autoLocationFailedReason !== 'prompt_needed' &&
       geoAutoFailedKey !== locationSyncKey,
   );
   const autoLocationSyncing = Boolean(
@@ -1233,23 +1331,14 @@ export function App() {
     attemptedLocationKeyRef.current = locationSyncKey;
     const startedUid = selfUid;
     const startedGroupId = activeGroupId;
+    const seqAtStart = locationLookupSeqRef.current;
     let cancelled = false;
     let completed = false;
 
     void (async () => {
       try {
-        const permState = await getGeolocationPermissionState();
-        if (cancelled) return;
-        setGeoPermissionState(permState);
-        if (permState === 'denied') {
-          setGeoPermissionDenied(true);
-          setGeoAutoFailedKey(locationSyncKey);
-          setGeoAutoFailedReason('denied');
-          return;
-        }
-
         const coarse = await requestForegroundCity();
-        if (cancelled) return;
+        if (cancelled || locationLookupSeqRef.current !== seqAtStart) return;
 
         // Guard against sign-out or group switch while locating
         if (selfUidRef.current !== startedUid || activeGroupIdRef.current !== startedGroupId) {
@@ -1260,10 +1349,8 @@ export function App() {
           return;
         }
 
-        hasSyncedLocationThisSessionRef.current = true;
-        setGeoPermissionDenied(false);
-        setGeoAutoFailedKey('');
-        setGeoAutoFailedReason(null);
+        completed = true;
+        commitLocationLookupSuccess(locationSyncKey);
 
         const prevCell = latestSelf.city ? cellKeyFor(latestSelf.lat, latestSelf.lon) : '';
         const nextCell = cellKeyFor(coarse.lat, coarse.lon);
@@ -1277,14 +1364,10 @@ export function App() {
           await applySelfLocation(coarse, { silent: !locationChanged });
         }
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || locationLookupSeqRef.current !== seqAtStart) return;
         const reason: GeolocationFailureReason =
           err instanceof GeolocationLookupError ? err.reason : 'unavailable';
-        if (reason === 'denied') {
-          setGeoPermissionDenied(true);
-        }
-        setGeoAutoFailedKey(locationSyncKey);
-        setGeoAutoFailedReason(reason);
+        commitLocationLookupFailure(reason, locationSyncKey);
       } finally {
         if (!cancelled) {
           completed = true;
@@ -1308,6 +1391,8 @@ export function App() {
     selfUid,
     activeGroupId,
     applySelfLocation,
+    commitLocationLookupSuccess,
+    commitLocationLookupFailure,
   ]);
 
   // Grouped & sorted city cards
@@ -1388,77 +1473,109 @@ export function App() {
   };
 
   const handleQuickGpsSync = async () => {
-    if (quickLocating) return;
+    if (quickLocatingRef.current) return;
+    quickLocatingRef.current = true;
     setQuickLocating(true);
     setLocationHelpError(null);
+    locationLookupSeqRef.current += 1;
+    const seqAtStart = locationLookupSeqRef.current;
     try {
-      const coarse = await requestForegroundCity();
-      await handleSelectLocation(coarse);
-    } catch (err) {
-      if (err instanceof GeolocationLookupError && err.reason === 'denied') {
-        setGeoPermissionDenied(true);
-        setGeoAutoFailedReason('denied');
-        setLocationHelpOpen(true);
-      } else {
+      let coarse: CoarseLocation;
+      try {
+        coarse = await requestForegroundCity();
+      } catch (err) {
+        if (locationLookupSeqRef.current !== seqAtStart) return;
+        if (err instanceof GeolocationLookupError && err.reason === 'denied') {
+          commitLocationLookupFailure('denied');
+          locationHelpOpenRef.current = true;
+          setLocationHelpOpen(true);
+        } else {
+          notify(err instanceof Error ? err.message : 'Could not sync your current city');
+        }
+        return;
+      }
+      try {
+        await handleSelectLocation(coarse);
+      } catch (err) {
         notify(err instanceof Error ? err.message : 'Could not sync your current city');
       }
     } finally {
+      quickLocatingRef.current = false;
       setQuickLocating(false);
     }
   };
 
   const handleEnableLocationPillClick = async () => {
-    if (quickLocating) return;
+    if (quickLocatingRef.current) return;
+    quickLocatingRef.current = true;
     setQuickLocating(true);
     setLocationHelpError(null);
+    locationLookupSeqRef.current += 1;
+    const seqAtStart = locationLookupSeqRef.current;
     try {
-      const coarse = await requestForegroundCity();
-      await handleSelectLocation(coarse);
-    } catch (err) {
-      if (err instanceof GeolocationLookupError) {
-        if (err.reason === 'denied') {
-          setGeoPermissionDenied(true);
-          setGeoAutoFailedReason('denied');
-          setLocationHelpOpen(true);
-        } else if (err.reason === 'unavailable') {
-          setGeoAutoFailedReason('unavailable');
-          setLocationHelpOpen(true);
+      let coarse: CoarseLocation;
+      try {
+        coarse = await requestForegroundCity();
+      } catch (err) {
+        if (locationLookupSeqRef.current !== seqAtStart) return;
+        if (err instanceof GeolocationLookupError) {
+          commitLocationLookupFailure(err.reason);
+          if (err.reason === 'denied' || err.reason === 'unavailable') {
+            locationHelpOpenRef.current = true;
+            setLocationHelpOpen(true);
+          } else {
+            notify(err.message);
+          }
         } else {
-          setGeoAutoFailedReason('timeout');
-          notify(err.message);
+          notify('Could not sync your current city');
         }
-      } else {
+        return;
+      }
+      try {
+        await handleSelectLocation(coarse);
+      } catch {
         notify('Could not sync your current city');
       }
     } finally {
+      quickLocatingRef.current = false;
       setQuickLocating(false);
     }
   };
 
   const handleRetryLocationFromHelp = async () => {
-    if (quickLocating) return;
+    if (quickLocatingRef.current) return;
+    quickLocatingRef.current = true;
     setQuickLocating(true);
     setLocationHelpError(null);
+    locationLookupSeqRef.current += 1;
+    const seqAtStart = locationLookupSeqRef.current;
     try {
-      const coarse = await requestForegroundCity();
-      await handleSelectLocation(coarse);
-      setLocationHelpOpen(false);
-    } catch (err) {
-      if (err instanceof GeolocationLookupError) {
-        if (err.reason === 'denied') {
-          setGeoPermissionDenied(true);
-          setGeoAutoFailedReason('denied');
-          setLocationHelpError(
-            'Location is still blocked by your browser. Allow it above, then try again.',
-          );
+      let coarse: CoarseLocation;
+      try {
+        coarse = await requestForegroundCity();
+      } catch (err) {
+        if (locationLookupSeqRef.current !== seqAtStart) return;
+        if (err instanceof GeolocationLookupError) {
+          commitLocationLookupFailure(err.reason);
+          if (err.reason === 'denied') {
+            setLocationHelpError(
+              'Location is still blocked by your browser. Allow it above, then try again.',
+            );
+          } else {
+            setLocationHelpError(err.message);
+          }
         } else {
-          setGeoAutoFailedReason(err.reason);
-          setLocationHelpError(err.message);
+          setLocationHelpError('Could not determine your location. Please try again.');
         }
-      } else {
-        setLocationHelpError('Could not determine your location. Please try again.');
+        return;
+      }
+      try {
+        await handleSelectLocation(coarse);
+      } catch {
+        notify('Could not sync your current city');
       }
     } finally {
+      quickLocatingRef.current = false;
       setQuickLocating(false);
     }
   };
@@ -1707,19 +1824,12 @@ export function App() {
         hasActiveGroup: Boolean(activeGroup),
         isPreviewMode,
         autoLocationSyncing,
-        permissionState: geoPermissionState,
-        geoPermissionDenied,
-        autoLocationFailedReason: geoAutoFailedReason,
+        permissionState: locationStatus.permissionState,
+        geoPermissionDenied: locationStatus.geoPermissionDenied,
+        autoLocationFailedReason: locationStatus.autoLocationFailedReason,
+        verifiedGranted: locationStatus.verifiedGranted,
       }),
-    [
-      showBoard,
-      activeGroup,
-      isPreviewMode,
-      autoLocationSyncing,
-      geoPermissionState,
-      geoPermissionDenied,
-      geoAutoFailedReason,
-    ],
+    [showBoard, activeGroup, isPreviewMode, autoLocationSyncing, locationStatus],
   );
 
   const liveGeoFallbackPrompt = Boolean(
@@ -1727,7 +1837,7 @@ export function App() {
       Boolean(activeGroup) &&
       selfLocationSource === 'unset' &&
       !locationDisabledPill.visible &&
-      (geoPermissionDenied || geoAutoFailedKey === locationSyncKey),
+      (locationStatus.geoPermissionDenied || geoAutoFailedKey === locationSyncKey),
   );
   const needsCityPrompt =
     showBoard &&
@@ -2207,10 +2317,11 @@ export function App() {
       <LocationHelpSheet
         open={locationHelpOpen}
         onClose={() => {
+          locationHelpOpenRef.current = false;
           setLocationHelpOpen(false);
           setLocationHelpError(null);
         }}
-        issueReason={geoAutoFailedReason}
+        issueReason={locationStatus.autoLocationFailedReason}
         isLocating={quickLocating}
         retryError={locationHelpError}
         onRetry={handleRetryLocationFromHelp}

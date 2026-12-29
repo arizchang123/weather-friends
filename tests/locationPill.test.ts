@@ -2,9 +2,15 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import {
+  applyGeolocationPermissionEvent,
+  applyLocationLookupFailure,
+  applyLocationLookupSuccess,
   getLocationHelpSteps,
+  INITIAL_LOCATION_PERMISSION_STATUS,
   resolveLocationDisabledPillState,
+  shouldProbeLocationOnReturn,
   subscribeGeolocationPermission,
+  type GeolocationPermissionChangeMeta,
   type GeolocationPermissionState,
 } from '../src/lib/geo';
 
@@ -47,6 +53,47 @@ describe('resolveLocationDisabledPillState', () => {
         autoLocationFailedReason: null,
       }).visible,
     ).toBe(false);
+  });
+
+  test('stays hidden after a verified live lookup even if permissionState is stale denied', () => {
+    expect(
+      resolveLocationDisabledPillState({
+        ...base,
+        permissionState: 'denied',
+        geoPermissionDenied: false,
+        autoLocationFailedReason: null,
+        verifiedGranted: true,
+      }),
+    ).toEqual({
+      visible: false,
+      label: '',
+      actionLabel: '',
+    });
+  });
+
+  test('waits for live auto-sync probe before showing pill on unverified initial denied state', () => {
+    expect(
+      resolveLocationDisabledPillState({
+        ...base,
+        permissionState: 'denied',
+        geoPermissionDenied: false,
+        autoLocationSyncing: true,
+      }).visible,
+    ).toBe(false);
+
+    // Once confirmed by lookup or live browser revocation, it shows immediately
+    expect(
+      resolveLocationDisabledPillState({
+        ...base,
+        permissionState: 'denied',
+        geoPermissionDenied: true,
+        autoLocationSyncing: true,
+      }),
+    ).toEqual({
+      visible: true,
+      label: 'Location off',
+      actionLabel: 'Enable',
+    });
   });
 
   test('shows Location off · Enable when browser permission is denied or OS denied geolocation', () => {
@@ -98,12 +145,25 @@ describe('resolveLocationDisabledPillState', () => {
     });
   });
 
-  test('shows Location unavailable · Retry when live lookup reports unavailable without denial', () => {
+  test('shows Location unavailable · Retry when live lookup reports unavailable or times out after grant', () => {
     expect(
       resolveLocationDisabledPillState({
         ...base,
         permissionState: 'granted',
         autoLocationFailedReason: 'unavailable',
+      }),
+    ).toEqual({
+      visible: true,
+      label: 'Location unavailable',
+      actionLabel: 'Retry',
+    });
+
+    expect(
+      resolveLocationDisabledPillState({
+        ...base,
+        permissionState: 'granted',
+        autoLocationFailedReason: 'timeout',
+        verifiedGranted: true,
       }),
     ).toEqual({
       visible: true,
@@ -133,6 +193,212 @@ describe('resolveLocationDisabledPillState', () => {
       label: 'Location off',
       actionLabel: 'Enable',
     });
+  });
+});
+
+describe('location permission status transitions', () => {
+  const pillFromStatus = (status: ReturnType<typeof applyLocationLookupSuccess>, isPreviewMode = false) =>
+    resolveLocationDisabledPillState({
+      showBoard: true,
+      hasActiveGroup: true,
+      isPreviewMode,
+      autoLocationSyncing: false,
+      permissionState: status.permissionState,
+      geoPermissionDenied: status.geoPermissionDenied,
+      autoLocationFailedReason: status.autoLocationFailedReason,
+      verifiedGranted: status.verifiedGranted,
+    });
+
+  test('clears Location off pill after a live lookup succeeds even when PermissionStatus stayed denied', () => {
+    const initiallyDenied = applyGeolocationPermissionEvent(
+      INITIAL_LOCATION_PERMISSION_STATUS,
+      'denied',
+      'initial',
+    ).nextState;
+    const afterLookupDenied = applyLocationLookupFailure(initiallyDenied, 'denied');
+    expect(pillFromStatus(afterLookupDenied)).toEqual({
+      visible: true,
+      label: 'Location off',
+      actionLabel: 'Enable',
+    });
+
+    // User enables location in iOS Settings and taps Enable -> getCurrentPosition succeeds
+    // while navigator.permissions never fires a change event.
+    const afterSuccess = applyLocationLookupSuccess();
+    expect(afterSuccess).toEqual({
+      permissionState: 'granted',
+      geoPermissionDenied: false,
+      autoLocationFailedReason: null,
+      verifiedGranted: true,
+    });
+    expect(pillFromStatus(afterSuccess).visible).toBe(false);
+    expect(pillFromStatus(afterSuccess, true).visible).toBe(false);
+  });
+
+  test('ignores stale passive denied/prompt queries after a verified live lookup (iOS Safari/PWA)', () => {
+    const verified = applyLocationLookupSuccess();
+
+    const staleQueryDenied = applyGeolocationPermissionEvent(verified, 'denied', 'query');
+    expect(staleQueryDenied.nextState).toEqual(verified);
+    expect(pillFromStatus(staleQueryDenied.nextState).visible).toBe(false);
+
+    const staleInitialDenied = applyGeolocationPermissionEvent(verified, 'denied', 'initial');
+    expect(staleInitialDenied.nextState).toEqual(verified);
+    expect(pillFromStatus(staleInitialDenied.nextState).visible).toBe(false);
+
+    const safariPromptQuery = applyGeolocationPermissionEvent(verified, 'prompt', 'query');
+    expect(safariPromptQuery.nextState).toEqual(verified);
+    expect(pillFromStatus(safariPromptQuery.nextState).visible).toBe(false);
+  });
+
+  test('shows Location off immediately when browser fires a live permission change to denied', () => {
+    const verified = applyLocationLookupSuccess();
+    const revoked = applyGeolocationPermissionEvent(verified, 'denied', 'change');
+    expect(revoked.nextState).toEqual({
+      permissionState: 'denied',
+      geoPermissionDenied: true,
+      autoLocationFailedReason: 'denied',
+      verifiedGranted: false,
+    });
+    expect(pillFromStatus(revoked.nextState)).toEqual({
+      visible: true,
+      label: 'Location off',
+      actionLabel: 'Enable',
+    });
+  });
+
+  test('shows Location off again if a later live lookup gets PERMISSION_DENIED after earlier grant', () => {
+    const verified = applyLocationLookupSuccess();
+    const deniedLater = applyLocationLookupFailure(verified, 'denied');
+    expect(deniedLater).toEqual({
+      permissionState: 'unknown',
+      geoPermissionDenied: true,
+      autoLocationFailedReason: 'denied',
+      verifiedGranted: false,
+    });
+    expect(pillFromStatus(deniedLater)).toEqual({
+      visible: true,
+      label: 'Location off',
+      actionLabel: 'Enable',
+    });
+
+    // A subsequent Safari 'prompt' query does not falsely clear OS-level denial
+    const safariPoll = applyGeolocationPermissionEvent(deniedLater, 'prompt', 'query');
+    expect(safariPoll.nextState.geoPermissionDenied).toBe(true);
+    expect(pillFromStatus(safariPoll.nextState).visible).toBe(true);
+  });
+
+  test('recovers cleanly on live change from denied to granted or prompt', () => {
+    const denied = applyLocationLookupFailure(
+      applyGeolocationPermissionEvent(INITIAL_LOCATION_PERMISSION_STATUS, 'denied', 'initial')
+        .nextState,
+      'denied',
+    );
+
+    const grantedChange = applyGeolocationPermissionEvent(denied, 'granted', 'change');
+    expect(grantedChange.shouldRecover).toBe(true);
+    expect(grantedChange.closeHelpSheet).toBe(true);
+    expect(pillFromStatus(grantedChange.nextState).visible).toBe(false);
+
+    const promptReset = applyGeolocationPermissionEvent(denied, 'prompt', 'change');
+    expect(promptReset.shouldRecover).toBe(false);
+    expect(promptReset.nextState).toEqual({
+      permissionState: 'prompt',
+      geoPermissionDenied: false,
+      autoLocationFailedReason: 'prompt_needed',
+      verifiedGranted: false,
+    });
+    expect(pillFromStatus(promptReset.nextState)).toEqual({
+      visible: true,
+      label: 'Location off',
+      actionLabel: 'Enable',
+    });
+  });
+
+  test('preserves OS-level denial when browser permissions.query still reports granted', () => {
+    const osDeniedEarly = applyLocationLookupFailure(INITIAL_LOCATION_PERMISSION_STATUS, 'denied');
+    const initialGranted = applyGeolocationPermissionEvent(osDeniedEarly, 'granted', 'initial');
+    expect(initialGranted.shouldRecover).toBe(false);
+    expect(initialGranted.nextState.geoPermissionDenied).toBe(true);
+    expect(pillFromStatus(initialGranted.nextState).visible).toBe(true);
+
+    // Returning from OS Settings triggers silent recovery while keeping pill until lookup confirms
+    const returnQuery = applyGeolocationPermissionEvent(
+      initialGranted.nextState,
+      'granted',
+      'query',
+    );
+    expect(returnQuery.shouldRecover).toBe(true);
+    expect(returnQuery.nextState.geoPermissionDenied).toBe(true);
+    expect(returnQuery.closeHelpSheet).toBe(false);
+  });
+});
+
+describe('shouldProbeLocationOnReturn', () => {
+  test('probes when permission transitioned to granted or on background return from iOS Settings', () => {
+    expect(
+      shouldProbeLocationOnReturn({
+        allowAutoRecover: true,
+        transitionShouldRecover: true,
+        returnedFromBackground: false,
+        queriedPermissionState: 'granted',
+        locationHelpOpen: false,
+      }),
+    ).toBe(true);
+
+    // Stale WebKit 'denied' after returning from iOS Settings
+    expect(
+      shouldProbeLocationOnReturn({
+        allowAutoRecover: true,
+        transitionShouldRecover: false,
+        returnedFromBackground: true,
+        queriedPermissionState: 'denied',
+        locationHelpOpen: false,
+      }),
+    ).toBe(true);
+
+    // Safari returns 'prompt' even when site was set to Allow while Enable Location sheet was open
+    expect(
+      shouldProbeLocationOnReturn({
+        allowAutoRecover: true,
+        transitionShouldRecover: false,
+        returnedFromBackground: true,
+        queriedPermissionState: 'prompt',
+        locationHelpOpen: true,
+      }),
+    ).toBe(true);
+  });
+
+  test('avoids unsolicited prompts on plain focus or prompt-state tab switches', () => {
+    expect(
+      shouldProbeLocationOnReturn({
+        allowAutoRecover: true,
+        transitionShouldRecover: false,
+        returnedFromBackground: false,
+        queriedPermissionState: 'denied',
+        locationHelpOpen: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldProbeLocationOnReturn({
+        allowAutoRecover: true,
+        transitionShouldRecover: false,
+        returnedFromBackground: true,
+        queriedPermissionState: 'prompt',
+        locationHelpOpen: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldProbeLocationOnReturn({
+        allowAutoRecover: false,
+        transitionShouldRecover: true,
+        returnedFromBackground: true,
+        queriedPermissionState: 'granted',
+        locationHelpOpen: false,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -174,7 +440,7 @@ describe('getLocationHelpSteps', () => {
 });
 
 describe('subscribeGeolocationPermission', () => {
-  test('emits initial state, reacts to live change events, and detaches on unsubscribe', async () => {
+  test('emits initial state with source metadata, reacts to live change events, and detaches on unsubscribe', async () => {
     const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
     const listeners = new Set<() => void>();
     const fakeStatus = {
@@ -199,26 +465,32 @@ describe('subscribeGeolocationPermission', () => {
     });
 
     try {
-      const seen: GeolocationPermissionState[] = [];
-      const unsub = subscribeGeolocationPermission((state) => {
-        seen.push(state);
+      const seen: Array<{ state: GeolocationPermissionState; source: GeolocationPermissionChangeMeta['source'] }> = [];
+      const unsub = subscribeGeolocationPermission((state, meta) => {
+        seen.push({ state, source: meta.source });
       });
 
       await Promise.resolve();
       await Promise.resolve();
-      expect(seen).toEqual(['denied']);
+      expect(seen).toEqual([{ state: 'denied', source: 'initial' }]);
       expect(listeners.size).toBe(1);
 
       fakeStatus.state = 'granted';
       for (const cb of listeners) cb();
-      expect(seen).toEqual(['denied', 'granted']);
+      expect(seen).toEqual([
+        { state: 'denied', source: 'initial' },
+        { state: 'granted', source: 'change' },
+      ]);
 
       unsub();
       expect(listeners.size).toBe(0);
 
       fakeStatus.state = 'prompt';
       for (const cb of listeners) cb();
-      expect(seen).toEqual(['denied', 'granted']);
+      expect(seen).toEqual([
+        { state: 'denied', source: 'initial' },
+        { state: 'granted', source: 'change' },
+      ]);
     } finally {
       if (originalNavigator) {
         Object.defineProperty(globalThis, 'navigator', originalNavigator);
@@ -240,6 +512,24 @@ describe('bottom location pill wiring invariants', () => {
     expect(cardsEnd).toBeGreaterThan(-1);
     expect(pillIndex).toBeGreaterThan(cardsEnd);
     expect(footnoteIndex).toBeGreaterThan(pillIndex);
+  });
+
+  test('upgrades permission status via applyLocationLookupSuccess and passes verifiedGranted to the pill resolver', () => {
+    expect(appSource).toContain('const nextStatus = applyLocationLookupSuccess();');
+    expect(appSource).toContain('verifiedGranted: locationStatus.verifiedGranted');
+    expect(appSource).toContain('locationLookupSeqRef.current !== seqAtStart');
+    expect(appSource).toContain('quickLocatingRef.current || recoveringLocationRef.current');
+  });
+
+  test('does not block live auto-sync solely on a stale permissions.query denied value', () => {
+    const autoSyncStart = appSource.indexOf('const shouldAutoSyncLocation = Boolean(');
+    const autoSyncEnd = appSource.indexOf('// Grouped & sorted city cards');
+    expect(autoSyncStart).toBeGreaterThan(-1);
+    expect(autoSyncEnd).toBeGreaterThan(autoSyncStart);
+    const autoSyncSlice = appSource.slice(autoSyncStart, autoSyncEnd);
+    expect(autoSyncSlice).not.toContain('getGeolocationPermissionState()');
+    expect(autoSyncSlice).not.toContain("permissionState !== 'denied'");
+    expect(autoSyncSlice).toContain('requestForegroundCity()');
   });
 
   test('resets attemptedLocationKeyRef if StrictMode or an effect cleanup cancels before completion', () => {

@@ -198,6 +198,33 @@ export async function reverseGeocodeCoarse(
 export type GeolocationFailureReason = 'denied' | 'timeout' | 'unavailable';
 export type GeolocationPermissionState = 'granted' | 'prompt' | 'denied' | 'unknown';
 export type LocationIssueReason = GeolocationFailureReason | 'prompt_needed';
+export type GeolocationPermissionEventSource = 'initial' | 'query' | 'change';
+
+export interface GeolocationPermissionChangeMeta {
+  source: 'initial' | 'change';
+}
+
+export interface LocationPermissionStatusState {
+  permissionState: GeolocationPermissionState;
+  geoPermissionDenied: boolean;
+  autoLocationFailedReason: LocationIssueReason | null;
+  verifiedGranted: boolean;
+}
+
+export const INITIAL_LOCATION_PERMISSION_STATUS: LocationPermissionStatusState = {
+  permissionState: 'unknown',
+  geoPermissionDenied: false,
+  autoLocationFailedReason: null,
+  verifiedGranted: false,
+};
+
+export interface PermissionEventTransitionResult {
+  nextState: LocationPermissionStatusState;
+  shouldRecover: boolean;
+  clearAutoFailedKey: boolean;
+  closeHelpSheet: boolean;
+  clearHelpError: boolean;
+}
 
 export class GeolocationLookupError extends Error {
   reason: GeolocationFailureReason;
@@ -230,10 +257,13 @@ export async function getGeolocationPermissionState(): Promise<GeolocationPermis
 }
 
 export function subscribeGeolocationPermission(
-  onChange: (state: GeolocationPermissionState) => void,
+  onChange: (
+    state: GeolocationPermissionState,
+    meta: GeolocationPermissionChangeMeta,
+  ) => void,
 ): () => void {
   if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-    onChange('denied');
+    onChange('denied', { source: 'initial' });
     return () => {};
   }
 
@@ -250,11 +280,11 @@ export function subscribeGeolocationPermission(
     .then((status) => {
       if (cancelled) return;
       permissionStatus = status;
-      onChange(normalizePermissionState(status.state));
+      onChange(normalizePermissionState(status.state), { source: 'initial' });
 
       const handleChange = () => {
         if (!cancelled) {
-          onChange(normalizePermissionState(status.state));
+          onChange(normalizePermissionState(status.state), { source: 'change' });
         }
       };
 
@@ -288,6 +318,212 @@ export function subscribeGeolocationPermission(
   };
 }
 
+/**
+ * A live getCurrentPosition() success proves geolocation is enabled even if
+ * navigator.permissions.query() never emitted a change event or reports stale
+ * 'denied'/'prompt' (common in iOS Safari and Home Screen PWAs).
+ */
+export function applyLocationLookupSuccess(): LocationPermissionStatusState {
+  return {
+    permissionState: 'granted',
+    geoPermissionDenied: false,
+    autoLocationFailedReason: null,
+    verifiedGranted: true,
+  };
+}
+
+export function applyLocationLookupFailure(
+  prev: LocationPermissionStatusState,
+  reason: GeolocationFailureReason,
+): LocationPermissionStatusState {
+  if (reason === 'denied') {
+    return {
+      permissionState: prev.verifiedGranted ? 'unknown' : prev.permissionState,
+      geoPermissionDenied: true,
+      autoLocationFailedReason: 'denied',
+      verifiedGranted: false,
+    };
+  }
+
+  return {
+    ...prev,
+    autoLocationFailedReason: reason,
+  };
+}
+
+export function applyGeolocationPermissionEvent(
+  prev: LocationPermissionStatusState,
+  nextPermState: GeolocationPermissionState,
+  source: GeolocationPermissionEventSource,
+): PermissionEventTransitionResult {
+  const wasBlocked = prev.permissionState === 'denied' || prev.geoPermissionDenied;
+
+  if (nextPermState === 'denied') {
+    // Passive queries (startup or visibility polls) can return stale 'denied' on
+    // iOS Safari / Home Screen PWAs even after a real getCurrentPosition() lookup succeeded.
+    // Only a live browser permission 'change' event may revoke a verified session grant.
+    if (source !== 'change' && prev.verifiedGranted) {
+      return {
+        nextState: prev,
+        shouldRecover: false,
+        clearAutoFailedKey: false,
+        closeHelpSheet: false,
+        clearHelpError: false,
+      };
+    }
+
+    return {
+      nextState: {
+        permissionState: 'denied',
+        geoPermissionDenied: source === 'change' ? true : prev.geoPermissionDenied,
+        autoLocationFailedReason: 'denied',
+        verifiedGranted: false,
+      },
+      shouldRecover: false,
+      clearAutoFailedKey: false,
+      closeHelpSheet: false,
+      clearHelpError: false,
+    };
+  }
+
+  if (nextPermState === 'granted') {
+    const browserWasPreviouslyDenied = prev.permissionState === 'denied';
+    const preserveDenialUntilLookup =
+      prev.geoPermissionDenied &&
+      (source === 'initial' || (source === 'query' && !browserWasPreviouslyDenied));
+
+    return {
+      nextState: preserveDenialUntilLookup
+        ? {
+            ...prev,
+            permissionState: 'granted',
+          }
+        : {
+            permissionState: 'granted',
+            geoPermissionDenied: false,
+            autoLocationFailedReason: null,
+            verifiedGranted: prev.verifiedGranted,
+          },
+      shouldRecover: source !== 'initial' && wasBlocked,
+      clearAutoFailedKey: !preserveDenialUntilLookup,
+      closeHelpSheet: !preserveDenialUntilLookup,
+      clearHelpError: !preserveDenialUntilLookup,
+    };
+  }
+
+  if (nextPermState === 'prompt') {
+    // Safari / WebKit frequently reports 'prompt' from permissions.query even after
+    // geolocation is allowed. Never downgrade a verified session grant on a passive query.
+    if (source !== 'change' && prev.verifiedGranted) {
+      return {
+        nextState: prev,
+        shouldRecover: false,
+        clearAutoFailedKey: false,
+        closeHelpSheet: false,
+        clearHelpError: false,
+      };
+    }
+
+    if (source === 'change' && wasBlocked) {
+      return {
+        nextState: {
+          permissionState: 'prompt',
+          geoPermissionDenied: false,
+          autoLocationFailedReason: prev.verifiedGranted ? null : 'prompt_needed',
+          verifiedGranted: false,
+        },
+        shouldRecover: false,
+        clearAutoFailedKey: true,
+        closeHelpSheet: false,
+        clearHelpError: true,
+      };
+    }
+
+    if (source === 'query' && prev.permissionState === 'denied') {
+      return {
+        nextState: {
+          permissionState: 'prompt',
+          geoPermissionDenied: false,
+          autoLocationFailedReason: 'prompt_needed',
+          verifiedGranted: false,
+        },
+        shouldRecover: false,
+        clearAutoFailedKey: true,
+        closeHelpSheet: false,
+        clearHelpError: true,
+      };
+    }
+
+    if (source === 'change' && prev.verifiedGranted) {
+      return {
+        nextState: {
+          permissionState: 'prompt',
+          geoPermissionDenied: false,
+          autoLocationFailedReason: null,
+          verifiedGranted: false,
+        },
+        shouldRecover: false,
+        clearAutoFailedKey: true,
+        closeHelpSheet: false,
+        clearHelpError: false,
+      };
+    }
+
+    return {
+      nextState: {
+        ...prev,
+        permissionState: 'prompt',
+      },
+      shouldRecover: false,
+      clearAutoFailedKey: false,
+      closeHelpSheet: false,
+      clearHelpError: false,
+    };
+  }
+
+  // 'unknown' (Permissions API unsupported or rejected)
+  if (prev.verifiedGranted) {
+    return {
+      nextState: prev,
+      shouldRecover: false,
+      clearAutoFailedKey: false,
+      closeHelpSheet: false,
+      clearHelpError: false,
+    };
+  }
+
+  return {
+    nextState: prev,
+    shouldRecover: false,
+    clearAutoFailedKey: false,
+    closeHelpSheet: false,
+    clearHelpError: false,
+  };
+}
+
+export function shouldProbeLocationOnReturn({
+  allowAutoRecover,
+  transitionShouldRecover,
+  returnedFromBackground,
+  queriedPermissionState,
+  locationHelpOpen,
+}: {
+  allowAutoRecover: boolean;
+  transitionShouldRecover: boolean;
+  returnedFromBackground: boolean;
+  queriedPermissionState: GeolocationPermissionState;
+  locationHelpOpen: boolean;
+}): boolean {
+  if (!allowAutoRecover) return false;
+  if (transitionShouldRecover) return true;
+  if (!returnedFromBackground) return false;
+  // On iOS Safari / Home Screen PWAs, permissions.query() can remain stale 'denied' or
+  // 'prompt' after the user enables Location in Settings. Probing on background return
+  // when denied never triggers a browser prompt if still blocked, and probing when the
+  // user explicitly returned to the open Enable Location sheet recovers immediately.
+  return queriedPermissionState === 'denied' || locationHelpOpen;
+}
+
 export interface LocationDisabledPillInput {
   showBoard: boolean;
   hasActiveGroup: boolean;
@@ -296,6 +532,7 @@ export interface LocationDisabledPillInput {
   permissionState: GeolocationPermissionState;
   geoPermissionDenied: boolean;
   autoLocationFailedReason: LocationIssueReason | null;
+  verifiedGranted?: boolean;
 }
 
 export interface LocationDisabledPillState {
@@ -312,12 +549,20 @@ export function resolveLocationDisabledPillState({
   permissionState,
   geoPermissionDenied,
   autoLocationFailedReason,
+  verifiedGranted = false,
 }: LocationDisabledPillInput): LocationDisabledPillState {
   if (!showBoard || !hasActiveGroup) {
     return { visible: false, label: '', actionLabel: '' };
   }
 
-  if (permissionState === 'denied' || geoPermissionDenied) {
+  if (geoPermissionDenied) {
+    return { visible: true, label: 'Location off', actionLabel: 'Enable' };
+  }
+
+  if (permissionState === 'denied' && !verifiedGranted) {
+    if (!isPreviewMode && autoLocationSyncing) {
+      return { visible: false, label: '', actionLabel: '' };
+    }
     return { visible: true, label: 'Location off', actionLabel: 'Enable' };
   }
 
@@ -325,7 +570,10 @@ export function resolveLocationDisabledPillState({
     return { visible: false, label: '', actionLabel: '' };
   }
 
-  if (autoLocationFailedReason === 'unavailable') {
+  if (
+    autoLocationFailedReason === 'unavailable' ||
+    (autoLocationFailedReason === 'timeout' && (permissionState === 'granted' || verifiedGranted))
+  ) {
     return { visible: true, label: 'Location unavailable', actionLabel: 'Retry' };
   }
 
