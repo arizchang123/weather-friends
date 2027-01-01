@@ -64,7 +64,6 @@ interface OpenMeteoForecastItem {
   utc_offset_seconds?: number;
   current?: {
     temperature_2m: number;
-    apparent_temperature: number;
     weather_code: number;
     is_day: number;
   };
@@ -131,7 +130,7 @@ export async function fetchBatchedWeather(
     const url = new URL('https://api.open-meteo.com/v1/forecast');
     url.searchParams.set('latitude', chunk.map((c) => c.lat.toFixed(1)).join(','));
     url.searchParams.set('longitude', chunk.map((c) => c.lon.toFixed(1)).join(','));
-    url.searchParams.set('current', 'temperature_2m,apparent_temperature,weather_code,is_day');
+    url.searchParams.set('current', 'temperature_2m,weather_code,is_day');
     url.searchParams.set('daily', 'temperature_2m_max,temperature_2m_min,sunrise,sunset');
     url.searchParams.set('timezone', 'auto');
     url.searchParams.set('forecast_days', '1');
@@ -152,7 +151,6 @@ export async function fetchBatchedWeather(
         const snapshot: WeatherSnapshot = {
           cellKey: cell.key,
           tempC: item.current.temperature_2m,
-          apparentTempC: item.current.apparent_temperature,
           highC: item.daily?.temperature_2m_max?.[0] ?? item.current.temperature_2m,
           lowC: item.daily?.temperature_2m_min?.[0] ?? item.current.temperature_2m,
           weatherCode: item.current.weather_code,

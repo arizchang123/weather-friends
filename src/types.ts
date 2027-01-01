@@ -47,7 +47,6 @@ export interface UserProfile {
 export interface WeatherSnapshot {
   cellKey: string;
   tempC: number;
-  apparentTempC: number;
   highC: number;
   lowC: number;
   weatherCode: number;

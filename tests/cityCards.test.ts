@@ -26,7 +26,6 @@ function makeMember(overrides: Partial<FriendMember> & { uid: string; displayNam
 function makeWeather(overrides: Partial<WeatherSnapshot> & { cellKey: string }): WeatherSnapshot {
   return {
     tempC: 16,
-    apparentTempC: 15,
     highC: 19,
     lowC: 11,
     weatherCode: 2,

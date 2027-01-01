@@ -220,11 +220,6 @@ export function FriendCard({
                     </div>
                   </div>
 
-                  <div className="detail-item detail-item-center">
-                    <span className="detail-label">Feels like</span>
-                    <span className="detail-value">{convertTemp(weather.apparentTempC, unit)}°</span>
-                  </div>
-
                   <div className="detail-item detail-item-end">
                     <span className="detail-label">Sun</span>
                     <span className="detail-value">

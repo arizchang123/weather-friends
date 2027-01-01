@@ -1303,8 +1303,8 @@ a:focus-visible {
 
 .card-metrics {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
   align-items: start;
 }
 
@@ -1313,11 +1313,6 @@ a:focus-visible {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-}
-
-.detail-item-center {
-  text-align: center;
-  align-items: center;
 }
 
 .detail-item-end {
@@ -1347,6 +1342,8 @@ a:focus-visible {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  max-width: 168px;
   line-height: 1.3;
 }
 
